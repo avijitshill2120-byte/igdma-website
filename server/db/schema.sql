@@ -1,0 +1,192 @@
+-- IGDMA cPanel MySQL / MariaDB Schema (Safe & Idempotent)
+-- Compatible with MySQL 8.0+ and MariaDB 10.3+ (cPanel default)
+-- Uses LONGTEXT for nested JSON payloads for broad cPanel compatibility.
+
+SET NAMES utf8mb4;
+SET time_zone = '+00:00';
+
+CREATE TABLE IF NOT EXISTS `posts` (
+  `id` VARCHAR(128) NOT NULL,
+  `category` VARCHAR(64) NOT NULL DEFAULT '',
+  `title` VARCHAR(200) NOT NULL DEFAULT '',
+  `status` VARCHAR(24) NOT NULL DEFAULT 'draft',
+  `published_date` VARCHAR(40) NOT NULL DEFAULT '',
+  `payload_json` LONGTEXT NOT NULL,
+  `updated_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  PRIMARY KEY (`id`),
+  KEY `idx_posts_status` (`status`),
+  KEY `idx_posts_category` (`category`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS `services` (
+  `id` VARCHAR(128) NOT NULL,
+  `category` VARCHAR(64) NOT NULL DEFAULT '',
+  `title` VARCHAR(160) NOT NULL DEFAULT '',
+  `enabled` TINYINT(1) NOT NULL DEFAULT 1,
+  `payload_json` LONGTEXT NOT NULL,
+  `updated_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  PRIMARY KEY (`id`),
+  KEY `idx_services_enabled` (`enabled`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS `case_studies` (
+  `id` VARCHAR(128) NOT NULL,
+  `category` VARCHAR(64) NOT NULL DEFAULT '',
+  `client` VARCHAR(160) NOT NULL DEFAULT '',
+  `featured` TINYINT(1) NOT NULL DEFAULT 0,
+  `enabled` TINYINT(1) NOT NULL DEFAULT 1,
+  `payload_json` LONGTEXT NOT NULL,
+  `updated_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  PRIMARY KEY (`id`),
+  KEY `idx_case_studies_enabled` (`enabled`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS `pages` (
+  `id` VARCHAR(128) NOT NULL,
+  `title` VARCHAR(200) NOT NULL DEFAULT '',
+  `status` VARCHAR(24) NOT NULL DEFAULT 'draft',
+  `payload_json` LONGTEXT NOT NULL,
+  `updated_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  PRIMARY KEY (`id`),
+  KEY `idx_pages_status` (`status`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS `popups` (
+  `id` VARCHAR(128) NOT NULL,
+  `name` VARCHAR(160) NOT NULL DEFAULT '',
+  `enabled` TINYINT(1) NOT NULL DEFAULT 0,
+  `priority` INT NOT NULL DEFAULT 0,
+  `payload_json` LONGTEXT NOT NULL,
+  `updated_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  PRIMARY KEY (`id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS `leads` (
+  `id` VARCHAR(128) NOT NULL,
+  `email` VARCHAR(200) NOT NULL DEFAULT '',
+  `name` VARCHAR(160) NOT NULL DEFAULT '',
+  `status` VARCHAR(40) NOT NULL DEFAULT 'new',
+  `source` VARCHAR(64) NOT NULL DEFAULT 'website',
+  `payload_json` LONGTEXT NOT NULL,
+  `created_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  `updated_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  PRIMARY KEY (`id`),
+  KEY `idx_leads_email` (`email`),
+  KEY `idx_leads_status` (`status`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS `subscribers` (
+  `id` VARCHAR(128) NOT NULL,
+  `email` VARCHAR(200) NOT NULL DEFAULT '',
+  `payload_json` LONGTEXT NOT NULL,
+  `created_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  PRIMARY KEY (`id`),
+  KEY `idx_subscribers_email` (`email`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS `media` (
+  `id` VARCHAR(128) NOT NULL,
+  `label` VARCHAR(160) NOT NULL DEFAULT '',
+  `url` VARCHAR(2048) NOT NULL DEFAULT '',
+  `category` VARCHAR(64) NOT NULL DEFAULT 'Uploads',
+  `alt_text` VARCHAR(200) NOT NULL DEFAULT '',
+  `file_name` VARCHAR(160) NOT NULL DEFAULT '',
+  `payload_json` LONGTEXT NOT NULL,
+  `updated_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  PRIMARY KEY (`id`),
+  KEY `idx_media_category` (`category`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS `settings` (
+  `id` VARCHAR(64) NOT NULL,
+  `payload_json` LONGTEXT NOT NULL,
+  `updated_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  PRIMARY KEY (`id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS `redirects` (
+  `id` VARCHAR(128) NOT NULL,
+  `from_path` VARCHAR(512) NOT NULL DEFAULT '',
+  `to_path` VARCHAR(1024) NOT NULL DEFAULT '',
+  `enabled` TINYINT(1) NOT NULL DEFAULT 1,
+  `payload_json` LONGTEXT NOT NULL,
+  `updated_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  PRIMARY KEY (`id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS `link_rules` (
+  `id` VARCHAR(128) NOT NULL,
+  `keyword` VARCHAR(200) NOT NULL DEFAULT '',
+  `enabled` TINYINT(1) NOT NULL DEFAULT 1,
+  `payload_json` LONGTEXT NOT NULL,
+  `updated_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  PRIMARY KEY (`id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS `not_found_logs` (
+  `id` VARCHAR(128) NOT NULL,
+  `path` VARCHAR(512) NOT NULL DEFAULT '',
+  `hits` INT NOT NULL DEFAULT 1,
+  `payload_json` LONGTEXT NOT NULL,
+  `updated_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  PRIMARY KEY (`id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS `page_events` (
+  `id` VARCHAR(128) NOT NULL,
+  `path` VARCHAR(512) NOT NULL DEFAULT '',
+  `event_type` VARCHAR(40) NOT NULL DEFAULT 'pageview',
+  `payload_json` LONGTEXT NOT NULL,
+  `created_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  PRIMARY KEY (`id`),
+  KEY `idx_page_events_type` (`event_type`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS `activity_logs` (
+  `id` VARCHAR(128) NOT NULL,
+  `action` VARCHAR(80) NOT NULL DEFAULT '',
+  `payload_json` LONGTEXT NOT NULL,
+  `created_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  PRIMARY KEY (`id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS `admins` (
+  `id` VARCHAR(128) NOT NULL,
+  `email` VARCHAR(200) NOT NULL DEFAULT '',
+  `ai_role` VARCHAR(40) NOT NULL DEFAULT 'publisher',
+  `payload_json` LONGTEXT NOT NULL,
+  `updated_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  PRIMARY KEY (`id`),
+  KEY `idx_admins_email` (`email`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS `ai_agent_runs` (
+  `id` VARCHAR(128) NOT NULL,
+  `payload_json` LONGTEXT NOT NULL,
+  `created_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  PRIMARY KEY (`id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS `ai_versions` (
+  `id` VARCHAR(128) NOT NULL,
+  `payload_json` LONGTEXT NOT NULL,
+  `created_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  PRIMARY KEY (`id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS `clients` (
+  `id` VARCHAR(128) NOT NULL,
+  `name` VARCHAR(200) NOT NULL DEFAULT '',
+  `payload_json` LONGTEXT NOT NULL,
+  `updated_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  PRIMARY KEY (`id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS `deals` (
+  `id` VARCHAR(128) NOT NULL,
+  `title` VARCHAR(200) NOT NULL DEFAULT '',
+  `stage` VARCHAR(64) NOT NULL DEFAULT 'lead',
+  `payload_json` LONGTEXT NOT NULL,
+  `updated_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  PRIMARY KEY (`id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;

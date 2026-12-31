@@ -2,14 +2,16 @@ import { ChangeEvent, FormEvent, useEffect, useState } from 'react';
 import { CheckCircle2, Download, RefreshCw, RotateCcw, Upload } from 'lucide-react';
 import { SiteSettings, useCms } from '../../lib/cmsStore';
 import { AdminAiSettingsPanel } from './AdminAiSettingsPanel';
+import { AdminCpanelDbCard } from './AdminCpanelDbCard';
 
 type SettingsTab = 'brand' | 'contact' | 'ai' | 'data';
 
 interface AdminSettingsProps {
   onNotify: (message: string) => void;
+  onNavigateTab?: (tab: string) => void;
 }
 
-export function AdminSettings({ onNotify }: AdminSettingsProps) {
+export function AdminSettings({ onNotify, onNavigateTab }: AdminSettingsProps) {
   const {
     settings,
     projectId,
@@ -263,28 +265,32 @@ export function AdminSettings({ onNotify }: AdminSettingsProps) {
 
             <div className="grid grid-cols-3 sm:grid-cols-5 gap-3 pt-1">
               {[
-                { label: 'Posts', count: posts.length },
-                { label: 'Services', count: services.length },
-                { label: 'Case Studies', count: caseStudies.length },
-                { label: 'Custom Pages', count: customPages.length },
-                { label: 'Popups', count: popups.length },
-                { label: 'CRM Leads', count: leads.length },
-                { label: 'Subscribers', count: subscribers.length },
-                { label: 'Redirects', count: redirects.length },
-                { label: 'Media Assets', count: media.length },
+                { label: 'Posts', count: posts.length, tab: 'posts' },
+                { label: 'Services', count: services.length, tab: 'services' },
+                { label: 'Case Studies', count: caseStudies.length, tab: 'caseStudies' },
+                { label: 'Custom Pages', count: customPages.length, tab: 'pages' },
+                { label: 'Popups', count: popups.length, tab: 'popups' },
+                { label: 'CRM Leads', count: leads.length, tab: 'leads' },
+                { label: 'Subscribers', count: subscribers.length, tab: 'leads' },
+                { label: 'Redirects', count: redirects.length, tab: 'seo' },
+                { label: 'Media Assets', count: media.length, tab: 'media' },
               ].map((stat) => (
-                <div
+                <button
                   key={stat.label}
-                  className="rounded-lg border border-[#E8EAED] bg-[#F8F9FA] px-3.5 py-2.5"
+                  type="button"
+                  onClick={() => onNavigateTab?.(stat.tab)}
+                  className="text-left rounded-lg border border-[#E8EAED] bg-[#F8F9FA] hover:border-[#1A73E8]/50 hover:bg-[#E8F0FE]/40 px-3.5 py-2.5 transition-colors cursor-pointer"
                 >
                   <div className="text-[11.5px] text-[#5F6368]">{stat.label}</div>
                   <div className="font-display text-[20px] font-semibold text-[#202124] tabular-nums mt-0.5">
                     {stat.count}
                   </div>
-                </div>
+                </button>
               ))}
             </div>
           </div>
+
+          <AdminCpanelDbCard onNotify={onNotify} />
 
           {/* Backup, Import & Reset */}
           <div className="bg-white border border-[#DADCE0] rounded-xl p-6 space-y-5">

@@ -6,6 +6,11 @@ import { fileURLToPath } from 'url';
 import express from 'express';
 import type { Request, Response, NextFunction } from 'express';
 import { GoogleGenAI } from '@google/genai';
+import {
+  getMysqlStatus,
+  initMysqlSchema,
+  syncSnapshotToMysql,
+} from './server/db/mysqlAdapter.ts';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -1140,7 +1145,53 @@ async function startServer() {
     }
   );
 
+  app.post(
+    '/api/admin/db/sync',
+    verifyAdminMiddleware,
+    express.json({ limit: '10mb' }),
+    async (req: AuthenticatedRequest, res) => {
+      try {
+        const snapshot =
+          req.body && typeof req.body === 'object' && !Array.isArray(req.body)
+            ? (req.body as Record<string, unknown>)
+            : null;
+        if (!snapshot) {
+          res.status(400).json({ error: 'Invalid backup snapshot payload.' });
+          return;
+        }
+        const result = await syncSnapshotToMysql(snapshot);
+        res.json(result);
+      } catch (error) {
+        res.status(500).json({
+          error: error instanceof Error ? error.message : 'Could not mirror data to MySQL.',
+        });
+      }
+    }
+  );
+
   app.use(express.json({ limit: '512kb' }));
+
+  app.get('/api/admin/db/status', verifyAdminMiddleware, async (_req: AuthenticatedRequest, res) => {
+    try {
+      const status = await getMysqlStatus();
+      res.json(status);
+    } catch (error) {
+      res.status(500).json({
+        error: error instanceof Error ? error.message : 'Could not check database status.',
+      });
+    }
+  });
+
+  app.post('/api/admin/db/init-schema', verifyAdminMiddleware, async (_req: AuthenticatedRequest, res) => {
+    try {
+      const result = await initMysqlSchema();
+      res.json(result);
+    } catch (error) {
+      res.status(500).json({
+        error: error instanceof Error ? error.message : 'Could not initialize MySQL schema.',
+      });
+    }
+  });
 
   app.get('/api/admin-agent/models', verifyAdminMiddleware, async (req: AuthenticatedRequest, res) => {
     const config = await loadAiConfigFromFirestore(req.adminUser!.idToken);

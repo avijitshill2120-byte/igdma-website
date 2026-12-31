@@ -2136,7 +2136,12 @@ export function AdminPage({ onNavigate }: AdminPageProps) {
 
           {activeTab === 'team' && <AdminTeam onNotify={notify} />}
 
-          {activeTab === 'settings' && <AdminSettings onNotify={notify} />}
+          {activeTab === 'settings' && (
+            <AdminSettings
+              onNotify={notify}
+              onNavigateTab={(tab) => setActiveTab(tab as AdminTab)}
+            />
+          )}
         </main>
       </div>
 
