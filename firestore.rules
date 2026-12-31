@@ -322,11 +322,26 @@ service cloud.firestore {
 
     function isValidMedia(data) {
       return data.keys().hasAll(['label', 'url', 'category', 'addedAt', 'createdAt']) &&
-        data.keys().hasOnly(['label', 'url', 'category', 'builtIn', 'addedAt', 'createdAt']) &&
+        data.keys().hasOnly([
+          'label', 'url', 'category', 'builtIn',
+          'altText', 'titleText', 'caption', 'description', 'fileName',
+          'width', 'height', 'sizeBytes', 'originalSizeBytes', 'mimeType',
+          'addedAt', 'createdAt'
+        ]) &&
         isValidString(data.label, 1, 140) &&
         isValidString(data.url, 1, 2048) &&
         isValidString(data.category, 1, 40) &&
         (!('builtIn' in data) || data.builtIn is bool) &&
+        (!('altText' in data) || isValidString(data.altText, 0, 200)) &&
+        (!('titleText' in data) || isValidString(data.titleText, 0, 160)) &&
+        (!('caption' in data) || isValidString(data.caption, 0, 300)) &&
+        (!('description' in data) || isValidString(data.description, 0, 500)) &&
+        (!('fileName' in data) || isValidString(data.fileName, 0, 160)) &&
+        (!('width' in data) || (data.width is number && data.width >= 0 && data.width <= 20000)) &&
+        (!('height' in data) || (data.height is number && data.height >= 0 && data.height <= 20000)) &&
+        (!('sizeBytes' in data) || (data.sizeBytes is number && data.sizeBytes >= 0 && data.sizeBytes <= 104857600)) &&
+        (!('originalSizeBytes' in data) || (data.originalSizeBytes is number && data.originalSizeBytes >= 0 && data.originalSizeBytes <= 104857600)) &&
+        (!('mimeType' in data) || isValidString(data.mimeType, 0, 40)) &&
         isValidString(data.addedAt, 1, 32) &&
         data.createdAt is timestamp;
     }
@@ -820,7 +835,11 @@ service cloud.firestore {
         isValidId(mediaId) &&
         isValidMedia(incoming()) &&
         (!('createdAt' in existing()) || incoming().createdAt == existing().createdAt) &&
-        incoming().diff(existing()).affectedKeys().hasOnly(['label', 'category', 'url']);
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'label', 'category', 'url',
+          'altText', 'titleText', 'caption', 'description', 'fileName',
+          'width', 'height', 'sizeBytes', 'originalSizeBytes', 'mimeType'
+        ]);
       allow delete: if isAdmin() && isValidId(mediaId);
     }
 

@@ -77,6 +77,11 @@ import {
   RedirectMatchType,
   SeoRedirect,
 } from './seoEngine';
+import {
+  generateAltTextFromName,
+  optimizeImageForWeb,
+  slugifyImageFileName,
+} from './imageSeo';
 
 export type PostStatus = 'published' | 'draft';
 
@@ -273,6 +278,16 @@ export interface MediaAsset {
   url: string;
   category: string;
   builtIn?: boolean;
+  altText?: string;
+  titleText?: string;
+  caption?: string;
+  description?: string;
+  fileName?: string;
+  width?: number;
+  height?: number;
+  sizeBytes?: number;
+  originalSizeBytes?: number;
+  mimeType?: string;
   addedAt: string;
 }
 
@@ -1351,11 +1366,38 @@ interface CmsContextValue {
   }) => Promise<CrmLead>;
   updateLead: (leadId: string, patch: Partial<Omit<CrmLead, 'id' | 'createdAt'>>) => Promise<void>;
   deleteLead: (leadId: string) => Promise<void>;
-  addMedia: (input: { label: string; url: string; category: string }) => Promise<void>;
-  uploadMediaFile: (file: File, category: string, customLabel?: string) => Promise<MediaAsset>;
+  addMedia: (input: {
+    label: string;
+    url: string;
+    category: string;
+    altText?: string;
+    titleText?: string;
+    caption?: string;
+    description?: string;
+    fileName?: string;
+  }) => Promise<void>;
+  uploadMediaFile: (
+    file: File,
+    category: string,
+    options?: {
+      label?: string;
+      altText?: string;
+      titleText?: string;
+      optimize?: boolean;
+    }
+  ) => Promise<MediaAsset>;
   updateMedia: (
     mediaId: string,
-    patch: { label?: string; category?: string; url?: string }
+    patch: {
+      label?: string;
+      category?: string;
+      url?: string;
+      altText?: string;
+      titleText?: string;
+      caption?: string;
+      description?: string;
+      fileName?: string;
+    }
   ) => Promise<void>;
   deleteMedia: (mediaId: string) => Promise<void>;
   bulkDeleteMedia: (mediaIds: string[]) => Promise<number>;
@@ -2278,14 +2320,27 @@ export function CmsProvider({ children }: { children: ReactNode }) {
       const loadedMedia: MediaAsset[] = [];
       mediaSnap.forEach((docSnap) => {
         const data = docSnap.data();
-        loadedMedia.push({
+        const asset: MediaAsset = {
           id: docSnap.id,
           label: String(data.label ?? ''),
           url: String(data.url ?? ''),
           category: String(data.category ?? 'Uploads'),
           builtIn: Boolean(data.builtIn),
           addedAt: String(data.addedAt ?? ''),
-        });
+        };
+        if (typeof data.altText === 'string') asset.altText = data.altText;
+        if (typeof data.titleText === 'string') asset.titleText = data.titleText;
+        if (typeof data.caption === 'string') asset.caption = data.caption;
+        if (typeof data.description === 'string') asset.description = data.description;
+        if (typeof data.fileName === 'string') asset.fileName = data.fileName;
+        if (typeof data.width === 'number') asset.width = data.width;
+        if (typeof data.height === 'number') asset.height = data.height;
+        if (typeof data.sizeBytes === 'number') asset.sizeBytes = data.sizeBytes;
+        if (typeof data.originalSizeBytes === 'number') {
+          asset.originalSizeBytes = data.originalSizeBytes;
+        }
+        if (typeof data.mimeType === 'string') asset.mimeType = data.mimeType;
+        loadedMedia.push(asset);
       });
 
       let loadedSettings = DEFAULT_SETTINGS;
@@ -3652,35 +3707,61 @@ export function CmsProvider({ children }: { children: ReactNode }) {
   }, [recordActivity]);
 
   const addMedia = useCallback(
-    async (input: { label: string; url: string; category: string }) => {
+    async (input: {
+      label: string;
+      url: string;
+      category: string;
+      altText?: string;
+      titleText?: string;
+      caption?: string;
+      description?: string;
+      fileName?: string;
+    }) => {
       const mediaId = `media-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
       const addedAt = new Date().toISOString().slice(0, 10);
       const cleanUrl = input.url.trim().slice(0, 2048);
-      const assetPayload = {
-        label: (input.label.trim() || 'Untitled asset').slice(0, 140),
+      const cleanLabel = (input.label.trim() || 'Untitled asset').slice(0, 140);
+      const cleanAlt = (input.altText?.trim() ?? '').slice(0, 200);
+      const cleanTitle = (input.titleText?.trim() ?? '').slice(0, 160);
+      const cleanCaption = (input.caption?.trim() ?? '').slice(0, 300);
+      const cleanDescription = (input.description?.trim() ?? '').slice(0, 500);
+      const rawUrlName = cleanUrl.split('/').pop()?.split('?')[0] || '';
+      const cleanFileName = (input.fileName?.trim() || (rawUrlName ? slugifyImageFileName(rawUrlName) : '')).slice(0, 160);
+      const assetPayload: Record<string, unknown> = {
+        label: cleanLabel,
         url: cleanUrl,
         category: (input.category || 'Uploads').slice(0, 40),
         builtIn: false,
         addedAt,
         createdAt: serverTimestamp(),
       };
+      if (cleanAlt) assetPayload.altText = cleanAlt;
+      if (cleanTitle) assetPayload.titleText = cleanTitle;
+      if (cleanCaption) assetPayload.caption = cleanCaption;
+      if (cleanDescription) assetPayload.description = cleanDescription;
+      if (cleanFileName) assetPayload.fileName = cleanFileName;
       const path = `media/${mediaId}`;
       try {
         await setDoc(doc(db, 'media', mediaId), assetPayload);
         const asset: MediaAsset = {
           id: mediaId,
-          label: assetPayload.label,
-          url: assetPayload.url,
-          category: assetPayload.category,
+          label: cleanLabel,
+          url: cleanUrl,
+          category: String(assetPayload.category),
           builtIn: false,
           addedAt,
+          ...(cleanAlt ? { altText: cleanAlt } : {}),
+          ...(cleanTitle ? { titleText: cleanTitle } : {}),
+          ...(cleanCaption ? { caption: cleanCaption } : {}),
+          ...(cleanDescription ? { description: cleanDescription } : {}),
+          ...(cleanFileName ? { fileName: cleanFileName } : {}),
         };
         setState((prev) => ({
           ...prev,
           media: [asset, ...prev.media],
         }));
         setStorageError(null);
-        recordActivity('media.add', assetPayload.label, `Added media URL to ${assetPayload.category}`);
+        recordActivity('media.add', cleanLabel, `Added media URL to ${asset.category}`);
       } catch (error) {
         setStorageError('Failed to add media asset to Firestore.');
         handleFirestoreError(error, OperationType.CREATE, path);
@@ -3690,14 +3771,23 @@ export function CmsProvider({ children }: { children: ReactNode }) {
   );
 
   const uploadMediaFile = useCallback(
-    async (file: File, category: string, customLabel?: string): Promise<MediaAsset> => {
+    async (
+      file: File,
+      category: string,
+      options?: {
+        label?: string;
+        altText?: string;
+        titleText?: string;
+        optimize?: boolean;
+      }
+    ): Promise<MediaAsset> => {
       const allowedMimes = ['image/png', 'image/jpeg', 'image/webp', 'image/gif', 'image/avif'];
-      const mimeType = file.type.toLowerCase();
-      if (!allowedMimes.includes(mimeType)) {
+      const rawMime = file.type.toLowerCase();
+      if (!allowedMimes.includes(rawMime)) {
         throw new Error('Only PNG, JPG, WebP, GIF, and AVIF images can be uploaded.');
       }
-      if (file.size <= 0 || file.size > 8 * 1024 * 1024) {
-        throw new Error('Image must be 8 MB or smaller.');
+      if (file.size <= 0 || file.size > 16 * 1024 * 1024) {
+        throw new Error('Source image must be 16 MB or smaller.');
       }
 
       const currentUser = auth.currentUser;
@@ -3706,66 +3796,108 @@ export function CmsProvider({ children }: { children: ReactNode }) {
       }
       const idToken = await currentUser.getIdToken();
 
-      const dataBase64 = await new Promise<string>((resolve, reject) => {
-        const reader = new FileReader();
-        reader.onload = () => {
-          if (typeof reader.result === 'string') resolve(reader.result);
-          else reject(new Error('Could not read file data.'));
-        };
-        reader.onerror = () => reject(new Error('Could not read selected file.'));
-        reader.readAsDataURL(file);
-      });
+      // Optimize to crisp WebP only when smaller; otherwise keep exact original file.
+      const optimized = await optimizeImageForWeb(file, options?.optimize !== false);
+      if (optimized.sizeBytes <= 0 || optimized.sizeBytes > 8 * 1024 * 1024) {
+        throw new Error('Image exceeds the 8 MB upload limit even after optimization.');
+      }
 
       const response = await fetch('/api/admin/media/upload', {
         method: 'POST',
         headers: {
-          'Content-Type': 'application/json',
+          'Content-Type': 'application/octet-stream',
+          'X-Mime-Type': optimized.mimeType,
+          'X-File-Name': encodeURIComponent(optimized.fileName),
           Authorization: `Bearer ${idToken}`,
         },
-        body: JSON.stringify({
-          fileName: file.name,
-          mimeType,
-          dataBase64,
-        }),
+        body: optimized.file,
       });
 
-      const payload = (await response.json().catch(() => ({}))) as {
-        url?: string;
-        error?: string;
-      };
-      if (!response.ok || !payload.url) {
-        throw new Error(payload.error || 'Upload failed.');
+      const rawText = await response.text();
+      let payload: { url?: string; fileName?: string; size?: number; mimeType?: string; error?: string } = {};
+      if (rawText) {
+        try {
+          payload = JSON.parse(rawText) as typeof payload;
+        } catch {
+          payload = {};
+        }
       }
 
-      const fallbackLabel = file.name.replace(/\.[^.]+$/, '').replace(/[-_]+/g, ' ').trim();
+      if (!response.ok || !payload.url) {
+        let reason = payload.error;
+        if (!reason) {
+          if (response.status === 404) {
+            reason = 'Upload API not available on live server yet (HTTP 404). Redeploy latest server code and restart Node app.';
+          } else if (response.status === 413) {
+            reason = 'Image rejected as too large by server/proxy (HTTP 413).';
+          } else if (response.status === 403) {
+            reason = 'Upload blocked by server security/firewall or permissions (HTTP 403).';
+          } else if (response.status === 401) {
+            reason = 'Admin session expired (HTTP 401). Sign out and sign in again.';
+          } else {
+            reason = `Upload failed (HTTP ${response.status}).`;
+          }
+        }
+        throw new Error(reason);
+      }
+
+      const autoAlt = generateAltTextFromName(file.name);
+      const cleanLabel = (options?.label?.trim() || autoAlt || 'Uploaded image').slice(0, 140);
+      const cleanAlt = (options?.altText?.trim() || autoAlt).slice(0, 200);
+      const cleanTitle = (options?.titleText?.trim() || '').slice(0, 160);
+      const storedFileName = (payload.fileName || optimized.fileName).slice(0, 160);
       const mediaId = `media-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
       const addedAt = new Date().toISOString().slice(0, 10);
-      const assetPayload = {
-        label: (customLabel?.trim() || fallbackLabel || 'Uploaded image').slice(0, 140),
+      const assetPayload: Record<string, unknown> = {
+        label: cleanLabel,
         url: payload.url.slice(0, 2048),
         category: (category || 'Uploads').slice(0, 40),
         builtIn: false,
         addedAt,
         createdAt: serverTimestamp(),
       };
+      if (cleanAlt) assetPayload.altText = cleanAlt;
+      if (cleanTitle) assetPayload.titleText = cleanTitle;
+      if (storedFileName) assetPayload.fileName = storedFileName;
+      if (optimized.width && optimized.width > 0) assetPayload.width = Math.round(optimized.width);
+      if (optimized.height && optimized.height > 0) assetPayload.height = Math.round(optimized.height);
+      if (optimized.sizeBytes > 0) assetPayload.sizeBytes = Math.round(optimized.sizeBytes);
+      if (optimized.originalSizeBytes > 0) {
+        assetPayload.originalSizeBytes = Math.round(optimized.originalSizeBytes);
+      }
+      if (optimized.mimeType) assetPayload.mimeType = optimized.mimeType.slice(0, 40);
 
       const path = `media/${mediaId}`;
       try {
         await setDoc(doc(db, 'media', mediaId), assetPayload);
         const asset: MediaAsset = {
           id: mediaId,
-          label: assetPayload.label,
-          url: assetPayload.url,
-          category: assetPayload.category,
+          label: cleanLabel,
+          url: payload.url,
+          category: String(assetPayload.category),
           builtIn: false,
           addedAt,
+          ...(cleanAlt ? { altText: cleanAlt } : {}),
+          ...(cleanTitle ? { titleText: cleanTitle } : {}),
+          ...(storedFileName ? { fileName: storedFileName } : {}),
+          ...(optimized.width ? { width: Math.round(optimized.width) } : {}),
+          ...(optimized.height ? { height: Math.round(optimized.height) } : {}),
+          sizeBytes: Math.round(optimized.sizeBytes),
+          originalSizeBytes: Math.round(optimized.originalSizeBytes),
+          mimeType: optimized.mimeType,
         };
         setState((prev) => ({
           ...prev,
           media: [asset, ...prev.media],
         }));
         setStorageError(null);
-        recordActivity('media.upload', assetPayload.label, `Uploaded file to ${assetPayload.category}`);
+        recordActivity(
+          'media.upload',
+          cleanLabel,
+          optimized.compressed
+            ? `Uploaded & optimized image to ${asset.category}`
+            : `Uploaded image to ${asset.category}`
+        );
         return asset;
       } catch (error) {
         // Best-effort cleanup of orphaned uploaded file if Firestore write fails.
@@ -3784,11 +3916,30 @@ export function CmsProvider({ children }: { children: ReactNode }) {
   );
 
   const updateMedia = useCallback(
-    async (mediaId: string, patch: { label?: string; category?: string; url?: string }) => {
+    async (
+      mediaId: string,
+      patch: {
+        label?: string;
+        category?: string;
+        url?: string;
+        altText?: string;
+        titleText?: string;
+        caption?: string;
+        description?: string;
+        fileName?: string;
+      }
+    ) => {
       const allowedPatch: Record<string, unknown> = {};
       if (patch.label !== undefined) allowedPatch.label = patch.label.trim().slice(0, 140);
       if (patch.category !== undefined) allowedPatch.category = patch.category.trim().slice(0, 40);
       if (patch.url !== undefined) allowedPatch.url = patch.url.trim().slice(0, 2048);
+      if (patch.altText !== undefined) allowedPatch.altText = patch.altText.trim().slice(0, 200);
+      if (patch.titleText !== undefined) allowedPatch.titleText = patch.titleText.trim().slice(0, 160);
+      if (patch.caption !== undefined) allowedPatch.caption = patch.caption.trim().slice(0, 300);
+      if (patch.description !== undefined) {
+        allowedPatch.description = patch.description.trim().slice(0, 500);
+      }
+      if (patch.fileName !== undefined) allowedPatch.fileName = patch.fileName.trim().slice(0, 160);
       const path = `media/${mediaId}`;
       try {
         await updateDoc(doc(db, 'media', mediaId), allowedPatch);
@@ -3803,6 +3954,18 @@ export function CmsProvider({ children }: { children: ReactNode }) {
                   category:
                     patch.category !== undefined ? String(allowedPatch.category) : item.category,
                   url: patch.url !== undefined ? String(allowedPatch.url) : item.url,
+                  altText:
+                    patch.altText !== undefined ? String(allowedPatch.altText) : item.altText,
+                  titleText:
+                    patch.titleText !== undefined ? String(allowedPatch.titleText) : item.titleText,
+                  caption:
+                    patch.caption !== undefined ? String(allowedPatch.caption) : item.caption,
+                  description:
+                    patch.description !== undefined
+                      ? String(allowedPatch.description)
+                      : item.description,
+                  fileName:
+                    patch.fileName !== undefined ? String(allowedPatch.fileName) : item.fileName,
                 }
               : item
           ),

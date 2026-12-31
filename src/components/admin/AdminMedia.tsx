@@ -1,6 +1,9 @@
 import { ChangeEvent, DragEvent, FormEvent, useMemo, useRef, useState } from 'react';
 import {
+  AlertCircle,
   Check,
+  CheckCircle2,
+  Code2,
   Copy,
   Grid,
   Image as ImageIcon,
@@ -10,14 +13,24 @@ import {
   Pencil,
   Plus,
   Search,
+  Sparkles,
   Trash2,
   Upload,
   X,
 } from 'lucide-react';
 import { MediaAsset, useCms } from '../../lib/cmsStore';
+import {
+  buildImgHtmlSnippet,
+  formatBytes,
+  generateAltTextFromName,
+  scoreMediaSeo,
+  slugifyImageFileName,
+} from '../../lib/imageSeo';
 
 const FOLDERS = ['All', 'Branding', 'Blog', 'Services', 'Pages', 'Uploads'];
 const ACCEPTED_TYPES = 'image/png,image/jpeg,image/webp,image/gif,image/avif';
+
+type SeoFilterMode = 'all' | 'missing-alt' | 'needs-seo';
 
 interface AdminMediaProps {
   onNotify: (message: string) => void;
@@ -29,13 +42,16 @@ export function AdminMedia({ onNotify }: AdminMediaProps) {
   const [viewMode, setViewMode] = useState<'grid' | 'list'>('grid');
   const [addMode, setAddMode] = useState<'upload' | 'url'>('upload');
   const [folderFilter, setFolderFilter] = useState('All');
+  const [seoFilter, setSeoFilter] = useState<SeoFilterMode>('all');
   const [search, setSearch] = useState('');
 
   const [label, setLabel] = useState('');
+  const [altText, setAltText] = useState('');
   const [url, setUrl] = useState('');
   const [category, setCategory] = useState('Uploads');
+  const [optimizeForWeb, setOptimizeForWeb] = useState(true);
   const [error, setError] = useState<string | null>(null);
-  const [copiedId, setCopiedId] = useState<string | null>(null);
+  const [copiedKey, setCopiedKey] = useState<string | null>(null);
 
   const [isDragging, setIsDragging] = useState(false);
   const [uploading, setUploading] = useState(false);
@@ -49,16 +65,53 @@ export function AdminMedia({ onNotify }: AdminMediaProps) {
   const [confirmBulkDelete, setConfirmBulkDelete] = useState(false);
   const [deleting, setDeleting] = useState(false);
 
+  const seoMap = useMemo(() => {
+    const map = new Map<string, ReturnType<typeof scoreMediaSeo>>();
+    media.forEach((asset) => {
+      map.set(asset.id, scoreMediaSeo(asset));
+    });
+    return map;
+  }, [media]);
+
+  const seoSummary = useMemo(() => {
+    let withAlt = 0;
+    let optimized = 0;
+    let needsSeo = 0;
+    let totalScore = 0;
+    media.forEach((asset) => {
+      const s = seoMap.get(asset.id) ?? scoreMediaSeo(asset);
+      if (s.checks.hasAlt) withAlt += 1;
+      if (s.checks.optimizedOrNextGen) optimized += 1;
+      if (s.score < 80) needsSeo += 1;
+      totalScore += s.score;
+    });
+    return {
+      total: media.length,
+      withAlt,
+      optimized,
+      needsSeo,
+      avgScore: media.length > 0 ? Math.round(totalScore / media.length) : 0,
+    };
+  }, [media, seoMap]);
+
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
     return media.filter((asset) => {
       if (folderFilter !== 'All' && asset.category !== folderFilter) return false;
-      if (q && !`${asset.label} ${asset.category} ${asset.url}`.toLowerCase().includes(q)) {
+      const seo = seoMap.get(asset.id);
+      if (seoFilter === 'missing-alt' && seo?.checks.hasAlt) return false;
+      if (seoFilter === 'needs-seo' && seo && seo.score >= 80) return false;
+      if (
+        q &&
+        !`${asset.label} ${asset.category} ${asset.url} ${asset.altText ?? ''} ${asset.titleText ?? ''} ${asset.caption ?? ''} ${asset.fileName ?? ''}`
+          .toLowerCase()
+          .includes(q)
+      ) {
         return false;
       }
       return true;
     });
-  }, [media, folderFilter, search]);
+  }, [media, folderFilter, seoFilter, search, seoMap]);
 
   const selectedVisibleCount = useMemo(
     () => selectedIds.filter((id) => media.some((m) => m.id === id)).length,
@@ -88,16 +141,33 @@ export function AdminMedia({ onNotify }: AdminMediaProps) {
     setUploading(true);
 
     let successCount = 0;
+    let totalSavedBytes = 0;
+    let totalOriginalBytes = 0;
     const errors: string[] = [];
     const customLabel = files.length === 1 ? label.trim() : '';
+    const customAlt = files.length === 1 ? altText.trim() : '';
 
     try {
       for (let i = 0; i < files.length; i += 1) {
         const file = files[i];
-        setUploadProgress(`Uploading ${i + 1} of ${files.length}: ${file.name}`);
+        setUploadProgress(
+          optimizeForWeb
+            ? `Optimizing & uploading ${i + 1} of ${files.length}: ${file.name}`
+            : `Uploading ${i + 1} of ${files.length}: ${file.name}`
+        );
         try {
-          await uploadMediaFile(file, category, customLabel || undefined);
+          const uploaded = await uploadMediaFile(file, category, {
+            label: customLabel || undefined,
+            altText: customAlt || undefined,
+            optimize: optimizeForWeb,
+          });
           successCount += 1;
+          if (uploaded.originalSizeBytes && uploaded.sizeBytes) {
+            totalOriginalBytes += uploaded.originalSizeBytes;
+            if (uploaded.sizeBytes < uploaded.originalSizeBytes) {
+              totalSavedBytes += uploaded.originalSizeBytes - uploaded.sizeBytes;
+            }
+          }
         } catch (err) {
           errors.push(
             `${file.name}: ${err instanceof Error ? err.message : 'Upload failed.'}`
@@ -107,11 +177,21 @@ export function AdminMedia({ onNotify }: AdminMediaProps) {
 
       if (successCount > 0) {
         setLabel('');
-        onNotify(
-          successCount === 1
-            ? 'Uploaded image to Media Library.'
-            : `Uploaded ${successCount} images to Media Library.`
-        );
+        setAltText('');
+        if (totalSavedBytes > 0 && totalOriginalBytes > 0) {
+          const pct = Math.round((totalSavedBytes / totalOriginalBytes) * 100);
+          onNotify(
+            successCount === 1
+              ? `Uploaded & compressed image (saved ${formatBytes(totalSavedBytes)}, -${pct}%).`
+              : `Uploaded ${successCount} images (saved ${formatBytes(totalSavedBytes)}, -${pct}%).`
+          );
+        } else {
+          onNotify(
+            successCount === 1
+              ? 'Uploaded image to Media Library with SEO alt text.'
+              : `Uploaded ${successCount} images to Media Library with SEO alt text.`
+          );
+        }
       }
       if (errors.length > 0) {
         setError(errors.join(' '));
@@ -162,9 +242,16 @@ export function AdminMedia({ onNotify }: AdminMediaProps) {
       return;
     }
     setError(null);
+    const derivedName = label.trim() || cleanUrl.split('/').pop()?.split('?')[0] || 'Custom image';
     try {
-      await addMedia({ label: label.trim() || 'Custom image', url: cleanUrl, category });
+      await addMedia({
+        label: label.trim() || generateAltTextFromName(derivedName) || 'Custom image',
+        url: cleanUrl,
+        category,
+        altText: altText.trim() || generateAltTextFromName(derivedName),
+      });
       setLabel('');
+      setAltText('');
       setUrl('');
       onNotify('Added image to Media Library.');
     } catch {
@@ -184,9 +271,17 @@ export function AdminMedia({ onNotify }: AdminMediaProps) {
         label: editing.label,
         category: editing.category,
         url: editing.url,
+        altText: editing.altText ?? '',
+        titleText: editing.titleText ?? '',
+        caption: editing.caption ?? '',
+        description: editing.description ?? '',
+        fileName: editing.fileName ?? '',
       });
+      if (previewAsset?.id === editing.id) {
+        setPreviewAsset({ ...editing });
+      }
       setEditing(null);
-      onNotify('Updated media metadata.');
+      onNotify('Updated image SEO & metadata.');
     } catch {
       onNotify('Could not update media metadata.');
     }
@@ -245,11 +340,27 @@ export function AdminMedia({ onNotify }: AdminMediaProps) {
     }
   };
 
-  const handleCopy = (id: string, assetUrl: string) => {
-    navigator.clipboard?.writeText(assetUrl).catch(() => undefined);
-    setCopiedId(id);
-    window.setTimeout(() => setCopiedId(null), 1500);
+  const handleCopy = (key: string, value: string, toastMessage?: string) => {
+    navigator.clipboard?.writeText(value).catch(() => undefined);
+    setCopiedKey(key);
+    if (toastMessage) onNotify(toastMessage);
+    window.setTimeout(() => setCopiedKey(null), 1500);
   };
+
+  const scoreBadgeClass = (level: 'good' | 'fair' | 'needs-work') => {
+    if (level === 'good') return 'bg-[#E6F4EA] text-[#137333] border-[#CEEAD6]';
+    if (level === 'fair') return 'bg-[#FEF7E0] text-[#B06000] border-[#FEEFC3]';
+    return 'bg-[#FCE8E6] text-[#C5221F] border-[#FAD2CF]';
+  };
+
+  const savingsPct = (asset: MediaAsset) => {
+    if (!asset.originalSizeBytes || !asset.sizeBytes || asset.sizeBytes >= asset.originalSizeBytes) {
+      return null;
+    }
+    return Math.round(((asset.originalSizeBytes - asset.sizeBytes) / asset.originalSizeBytes) * 100);
+  };
+
+  const editingSeo = editing ? scoreMediaSeo(editing) : null;
 
   return (
     <div className="space-y-5">
@@ -259,7 +370,7 @@ export function AdminMedia({ onNotify }: AdminMediaProps) {
             Media library
           </h1>
           <p className="text-[13px] text-[#5F6368] mt-0.5">
-            {media.length} synced assets across blog posts, services, and brand pages.
+            {media.length} synced assets with lossless-grade WebP optimization and Image SEO scoring.
           </p>
         </div>
 
@@ -285,6 +396,56 @@ export function AdminMedia({ onNotify }: AdminMediaProps) {
             List
           </button>
         </div>
+      </div>
+
+      {/* Image SEO Health Summary */}
+      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+        <div className="bg-white border border-[#DADCE0] rounded-xl px-4 py-3">
+          <div className="text-[11.5px] font-medium text-[#5F6368]">Avg. Image SEO score</div>
+          <div className="mt-1 flex items-baseline gap-2">
+            <span className="font-display text-[22px] font-semibold text-[#202124] tabular-nums">
+              {seoSummary.avgScore}
+            </span>
+            <span className="text-[12px] text-[#70757A]">/ 100</span>
+          </div>
+        </div>
+        <div className="bg-white border border-[#DADCE0] rounded-xl px-4 py-3">
+          <div className="text-[11.5px] font-medium text-[#5F6368]">With alt text</div>
+          <div className="mt-1 flex items-baseline gap-2">
+            <span className="font-display text-[22px] font-semibold text-[#202124] tabular-nums">
+              {seoSummary.withAlt}
+            </span>
+            <span className="text-[12px] text-[#70757A]">of {seoSummary.total}</span>
+          </div>
+        </div>
+        <div className="bg-white border border-[#DADCE0] rounded-xl px-4 py-3">
+          <div className="text-[11.5px] font-medium text-[#5F6368]">WebP / optimized</div>
+          <div className="mt-1 flex items-baseline gap-2">
+            <span className="font-display text-[22px] font-semibold text-[#137333] tabular-nums">
+              {seoSummary.optimized}
+            </span>
+            <span className="text-[12px] text-[#70757A]">of {seoSummary.total}</span>
+          </div>
+        </div>
+        <button
+          type="button"
+          onClick={() => setSeoFilter((prev) => (prev === 'needs-seo' ? 'all' : 'needs-seo'))}
+          className={`text-left border rounded-xl px-4 py-3 transition-colors cursor-pointer ${
+            seoFilter === 'needs-seo'
+              ? 'bg-[#FEF7E0] border-[#FDD663]'
+              : 'bg-white border-[#DADCE0] hover:border-[#BDC1C6]'
+          }`}
+        >
+          <div className="text-[11.5px] font-medium text-[#5F6368]">Needs SEO attention</div>
+          <div className="mt-1 flex items-baseline justify-between gap-2">
+            <span className="font-display text-[22px] font-semibold text-[#B06000] tabular-nums">
+              {seoSummary.needsSeo}
+            </span>
+            <span className="text-[11.5px] font-medium text-[#1A73E8]">
+              {seoFilter === 'needs-seo' ? 'Showing' : 'Filter'}
+            </span>
+          </div>
+        </button>
       </div>
 
       {/* Add Media Panel: Direct Upload & URL */}
@@ -340,62 +501,83 @@ export function AdminMedia({ onNotify }: AdminMediaProps) {
               type="text"
               value={label}
               onChange={(e) => setLabel(e.target.value)}
-              placeholder={addMode === 'upload' ? 'Optional label (single file)' : 'Label'}
+              placeholder={addMode === 'upload' ? 'Label (optional)' : 'Label'}
+              className="h-9 px-3 rounded-lg border border-[#DADCE0] text-[13px] w-40"
+            />
+            <input
+              type="text"
+              value={altText}
+              onChange={(e) => setAltText(e.target.value)}
+              placeholder="SEO alt text (optional)"
               className="h-9 px-3 rounded-lg border border-[#DADCE0] text-[13px] w-48"
             />
           </div>
         </div>
 
         {addMode === 'upload' ? (
-          <div
-            onDragOver={handleDragOver}
-            onDragLeave={handleDragLeave}
-            onDrop={handleDrop}
-            className={`rounded-xl border-2 border-dashed p-6 text-center transition-colors ${
-              isDragging
-                ? 'border-[#1A73E8] bg-[#E8F0FE]/60'
-                : 'border-[#DADCE0] bg-[#F8F9FA] hover:border-[#BDC1C6]'
-            }`}
-          >
-            <input
-              ref={fileInputRef}
-              type="file"
-              accept={ACCEPTED_TYPES}
-              multiple
-              onChange={handleFileChange}
-              className="hidden"
-            />
-            {uploading ? (
-              <div className="flex flex-col items-center gap-2 py-2">
-                <Loader2 className="w-6 h-6 text-[#1A73E8] animate-spin" />
-                <p className="text-[13.5px] font-medium text-[#202124]">
-                  {uploadProgress || 'Uploading…'}
-                </p>
-              </div>
-            ) : (
-              <div className="flex flex-col items-center gap-2.5">
-                <div className="w-10 h-10 rounded-full bg-[#E8F0FE] text-[#1A73E8] flex items-center justify-center">
-                  <Upload className="w-5 h-5" />
-                </div>
-                <div>
+          <>
+            <div
+              onDragOver={handleDragOver}
+              onDragLeave={handleDragLeave}
+              onDrop={handleDrop}
+              className={`rounded-xl border-2 border-dashed p-6 text-center transition-colors ${
+                isDragging
+                  ? 'border-[#1A73E8] bg-[#E8F0FE]/60'
+                  : 'border-[#DADCE0] bg-[#F8F9FA] hover:border-[#BDC1C6]'
+              }`}
+            >
+              <input
+                ref={fileInputRef}
+                type="file"
+                accept={ACCEPTED_TYPES}
+                multiple
+                onChange={handleFileChange}
+                className="hidden"
+              />
+              {uploading ? (
+                <div className="flex flex-col items-center gap-2 py-2">
+                  <Loader2 className="w-6 h-6 text-[#1A73E8] animate-spin" />
                   <p className="text-[13.5px] font-medium text-[#202124]">
-                    Drag and drop images here, or{' '}
-                    <button
-                      type="button"
-                      onClick={() => fileInputRef.current?.click()}
-                      className="text-[#1A73E8] hover:underline font-semibold cursor-pointer"
-                    >
-                      browse files
-                    </button>
-                  </p>
-                  <p className="text-[12px] text-[#5F6368] mt-1">
-                    PNG, JPG, WebP, GIF, or AVIF · up to 8 MB each · saved to{' '}
-                    <span className="font-medium text-[#202124]">{category}</span>
+                    {uploadProgress || 'Uploading…'}
                   </p>
                 </div>
-              </div>
-            )}
-          </div>
+              ) : (
+                <div className="flex flex-col items-center gap-2.5">
+                  <div className="w-10 h-10 rounded-full bg-[#E8F0FE] text-[#1A73E8] flex items-center justify-center">
+                    <Upload className="w-5 h-5" />
+                  </div>
+                  <div>
+                    <p className="text-[13.5px] font-medium text-[#202124]">
+                      Drag and drop images here, or{' '}
+                      <button
+                        type="button"
+                        onClick={() => fileInputRef.current?.click()}
+                        className="text-[#1A73E8] hover:underline font-semibold cursor-pointer"
+                      >
+                        browse files
+                      </button>
+                    </p>
+                    <p className="text-[12px] text-[#5F6368] mt-1">
+                      PNG, JPG, WebP, GIF, or AVIF · SEO filename & alt text generated automatically · saved to{' '}
+                      <span className="font-medium text-[#202124]">{category}</span>
+                    </p>
+                  </div>
+                </div>
+              )}
+            </div>
+
+            <label className="inline-flex items-center gap-2 text-[12.5px] text-[#5F6368] cursor-pointer select-none">
+              <input
+                type="checkbox"
+                checked={optimizeForWeb}
+                onChange={(e) => setOptimizeForWeb(e.target.checked)}
+                className="w-3.5 h-3.5 accent-[#1A73E8] cursor-pointer"
+              />
+              <span>
+                Optimize for Web (convert to crisp WebP only when smaller — keeps exact original if not)
+              </span>
+            </label>
+          </>
         ) : (
           <form
             onSubmit={(e) => void handleAddUrl(e)}
@@ -418,26 +600,44 @@ export function AdminMedia({ onNotify }: AdminMediaProps) {
           </form>
         )}
 
-        {error && <p className="text-[12.5px] text-[#D93025]">{error}</p>}
+        {error && (
+          <div className="flex items-start gap-2 rounded-lg bg-[#FCE8E6] border border-[#FAD2CF] px-3 py-2 text-[12.5px] text-[#C5221F]">
+            <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+            <span>{error}</span>
+          </div>
+        )}
       </div>
 
-      {/* Folder Tabs, Search & Bulk Actions */}
+      {/* Folder Tabs, SEO Filter, Search & Bulk Select */}
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="flex items-center gap-1 p-1 bg-[#F1F3F4] rounded-lg text-[12.5px] overflow-x-auto no-scrollbar max-w-full">
-          {FOLDERS.map((folder) => (
-            <button
-              key={folder}
-              type="button"
-              onClick={() => setFolderFilter(folder)}
-              className={`px-3 py-1.5 rounded-md font-medium transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
-                folderFilter === folder
-                  ? 'bg-white text-[#202124] shadow-sm'
-                  : 'text-[#5F6368] hover:text-[#202124]'
-              }`}
-            >
-              {folder}
-            </button>
-          ))}
+        <div className="flex flex-wrap items-center gap-2 max-w-full">
+          <div className="flex items-center gap-1 p-1 bg-[#F1F3F4] rounded-lg text-[12.5px] overflow-x-auto no-scrollbar max-w-full">
+            {FOLDERS.map((folder) => (
+              <button
+                key={folder}
+                type="button"
+                onClick={() => setFolderFilter(folder)}
+                className={`px-3 py-1.5 rounded-md font-medium transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
+                  folderFilter === folder
+                    ? 'bg-white text-[#202124] shadow-sm'
+                    : 'text-[#5F6368] hover:text-[#202124]'
+                }`}
+              >
+                {folder}
+              </button>
+            ))}
+          </div>
+
+          <select
+            value={seoFilter}
+            onChange={(e) => setSeoFilter(e.target.value as SeoFilterMode)}
+            className="h-9 px-2.5 rounded-lg border border-[#DADCE0] bg-white text-[12.5px] text-[#3C4043]"
+            aria-label="Filter by Image SEO status"
+          >
+            <option value="all">All SEO status</option>
+            <option value="missing-alt">Missing alt text</option>
+            <option value="needs-seo">Needs SEO (&lt; 80)</option>
+          </select>
         </div>
 
         <div className="flex flex-wrap items-center gap-2.5">
@@ -458,8 +658,8 @@ export function AdminMedia({ onNotify }: AdminMediaProps) {
               type="search"
               value={search}
               onChange={(e) => setSearch(e.target.value)}
-              placeholder="Search media…"
-              className="h-9 pl-9 pr-3 rounded-lg border border-[#DADCE0] bg-white text-[13px] w-52"
+              placeholder="Search label, alt, file…"
+              className="h-9 pl-9 pr-3 rounded-lg border border-[#DADCE0] bg-white text-[13px] w-56"
             />
           </div>
         </div>
@@ -490,7 +690,11 @@ export function AdminMedia({ onNotify }: AdminMediaProps) {
                   onClick={() => void handleBulkDelete()}
                   className="inline-flex items-center gap-1.5 h-8 px-4 rounded-full bg-[#D93025] text-white text-[12.5px] font-medium hover:bg-[#B3261E] cursor-pointer disabled:opacity-60"
                 >
-                  {deleting ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Trash2 className="w-3.5 h-3.5" />}
+                  {deleting ? (
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                  ) : (
+                    <Trash2 className="w-3.5 h-3.5" />
+                  )}
                   Confirm delete ({selectedVisibleCount})
                 </button>
                 <button
@@ -522,16 +726,17 @@ export function AdminMedia({ onNotify }: AdminMediaProps) {
           </div>
           <p className="text-[14px] font-medium text-[#202124]">No media assets found</p>
           <p className="text-[12.5px] text-[#5F6368] mt-1">
-            {search || folderFilter !== 'All'
-              ? 'Try clearing your search or switching folders.'
+            {search || folderFilter !== 'All' || seoFilter !== 'all'
+              ? 'Try clearing your search or switching filters.'
               : 'Upload an image above or add an image URL to get started.'}
           </p>
-          {(search || folderFilter !== 'All') && (
+          {(search || folderFilter !== 'All' || seoFilter !== 'all') && (
             <button
               type="button"
               onClick={() => {
                 setSearch('');
                 setFolderFilter('All');
+                setSeoFilter('all');
               }}
               className="mt-4 h-8 px-4 rounded-full border border-[#DADCE0] text-[12.5px] font-medium text-[#202124] hover:bg-[#F8F9FA] cursor-pointer"
             >
@@ -543,6 +748,8 @@ export function AdminMedia({ onNotify }: AdminMediaProps) {
         <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-4">
           {filtered.map((asset) => {
             const isSelected = selectedIds.includes(asset.id);
+            const seo = seoMap.get(asset.id) ?? scoreMediaSeo(asset);
+            const saved = savingsPct(asset);
             return (
               <div
                 key={asset.id}
@@ -565,12 +772,22 @@ export function AdminMedia({ onNotify }: AdminMediaProps) {
                   </label>
                   <button
                     type="button"
+                    onClick={() => setEditing({ ...asset })}
+                    title={seo.missing.length > 0 ? seo.missing.join(' · ') : 'Image SEO optimized'}
+                    className={`absolute top-2.5 right-2.5 z-10 px-2 py-0.5 rounded-full border text-[11px] font-semibold tabular-nums cursor-pointer ${scoreBadgeClass(
+                      seo.level
+                    )}`}
+                  >
+                    SEO {seo.score}
+                  </button>
+                  <button
+                    type="button"
                     onClick={() => setPreviewAsset(asset)}
                     className="w-full aspect-[16/10] bg-[#F8F9FA] border-b border-[#E8EAED] overflow-hidden flex items-center justify-center cursor-pointer"
                   >
                     <img
                       src={asset.url}
-                      alt={asset.label}
+                      alt={asset.altText || asset.label}
                       referrerPolicy="no-referrer"
                       className={
                         asset.category === 'Branding'
@@ -579,39 +796,74 @@ export function AdminMedia({ onNotify }: AdminMediaProps) {
                       }
                     />
                   </button>
-                  <div className="p-3.5">
+                  <div className="p-3.5 space-y-1">
                     <div className="text-[13px] font-medium text-[#202124] truncate">
                       {asset.label}
                     </div>
-                    <div className="text-[12px] text-[#70757A] mt-0.5">
-                      {asset.category} · {asset.addedAt}
+                    <div className="text-[11.5px] text-[#70757A] flex flex-wrap items-center gap-x-1.5">
+                      <span>{asset.category}</span>
+                      <span>·</span>
+                      <span>{asset.addedAt}</span>
+                      {asset.sizeBytes ? (
+                        <>
+                          <span>·</span>
+                          <span className="tabular-nums">{formatBytes(asset.sizeBytes)}</span>
+                        </>
+                      ) : null}
+                      {saved ? (
+                        <span className="text-[#137333] font-medium tabular-nums">(-{saved}%)</span>
+                      ) : null}
                     </div>
+                    {asset.altText ? (
+                      <div className="text-[11px] text-[#5F6368] truncate" title={asset.altText}>
+                        Alt: {asset.altText}
+                      </div>
+                    ) : (
+                      <div className="text-[11px] text-[#C5221F]">Missing alt text</div>
+                    )}
                   </div>
                 </div>
                 <div className="px-3.5 pb-3.5 flex items-center justify-between gap-2 text-[12px]">
-                  <button
-                    type="button"
-                    onClick={() => handleCopy(asset.id, asset.url)}
-                    className="inline-flex items-center gap-1 font-medium text-[#1A73E8] hover:underline cursor-pointer"
-                  >
-                    {copiedId === asset.id ? (
-                      <>
-                        <Check className="w-3 h-3 text-[#1E8E3E]" />
-                        Copied
-                      </>
-                    ) : (
-                      <>
-                        <Copy className="w-3 h-3" />
-                        Copy URL
-                      </>
-                    )}
-                  </button>
+                  <div className="flex items-center gap-2.5">
+                    <button
+                      type="button"
+                      onClick={() => handleCopy(`url-${asset.id}`, asset.url)}
+                      className="inline-flex items-center gap-1 font-medium text-[#1A73E8] hover:underline cursor-pointer"
+                    >
+                      {copiedKey === `url-${asset.id}` ? (
+                        <>
+                          <Check className="w-3 h-3 text-[#1E8E3E]" />
+                          Copied
+                        </>
+                      ) : (
+                        <>
+                          <Copy className="w-3 h-3" />
+                          URL
+                        </>
+                      )}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        handleCopy(
+                          `html-${asset.id}`,
+                          buildImgHtmlSnippet(asset),
+                          'Copied SEO <img> HTML tag.'
+                        )
+                      }
+                      className="inline-flex items-center gap-1 font-medium text-[#5F6368] hover:text-[#202124] cursor-pointer"
+                      title="Copy SEO-ready <img> tag"
+                    >
+                      <Code2 className="w-3 h-3" />
+                      {copiedKey === `html-${asset.id}` ? 'Copied' : 'HTML'}
+                    </button>
+                  </div>
                   <div className="flex items-center gap-2">
                     <button
                       type="button"
                       onClick={() => setEditing({ ...asset })}
                       className="text-[#5F6368] hover:text-[#202124] cursor-pointer"
-                      title="Edit details"
+                      title="Edit Image SEO & details"
                     >
                       <Pencil className="w-3.5 h-3.5" />
                     </button>
@@ -666,15 +918,18 @@ export function AdminMedia({ onNotify }: AdminMediaProps) {
                     />
                   </th>
                   <th className="py-2.5 px-3">Preview</th>
-                  <th className="py-2.5 px-3">Label</th>
+                  <th className="py-2.5 px-3">Label & Alt Text</th>
+                  <th className="py-2.5 px-3">SEO</th>
+                  <th className="py-2.5 px-3">Size / Dims</th>
                   <th className="py-2.5 px-3">Folder</th>
-                  <th className="py-2.5 px-3">Added</th>
                   <th className="py-2.5 px-4 text-right">Actions</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-[#E8EAED]">
                 {filtered.map((asset) => {
                   const isSelected = selectedIds.includes(asset.id);
+                  const seo = seoMap.get(asset.id) ?? scoreMediaSeo(asset);
+                  const saved = savingsPct(asset);
                   return (
                     <tr
                       key={asset.id}
@@ -692,35 +947,76 @@ export function AdminMedia({ onNotify }: AdminMediaProps) {
                       <td className="py-2.5 px-3 w-20">
                         <img
                           src={asset.url}
-                          alt={asset.label}
+                          alt={asset.altText || asset.label}
                           referrerPolicy="no-referrer"
                           onClick={() => setPreviewAsset(asset)}
                           className="w-14 h-9 rounded object-cover border border-[#E8EAED] cursor-pointer"
                         />
                       </td>
-                      <td className="py-2.5 px-3">
-                        <div className="font-medium text-[#202124]">{asset.label}</div>
-                        <div className="text-[11.5px] font-mono text-[#70757A] max-w-sm truncate">
-                          {asset.url}
+                      <td className="py-2.5 px-3 max-w-xs">
+                        <div className="font-medium text-[#202124] truncate">{asset.label}</div>
+                        <div className="text-[11.5px] truncate">
+                          {asset.altText ? (
+                            <span className="text-[#5F6368]">Alt: {asset.altText}</span>
+                          ) : (
+                            <span className="text-[#C5221F]">Missing alt text</span>
+                          )}
                         </div>
                       </td>
+                      <td className="py-2.5 px-3 whitespace-nowrap">
+                        <button
+                          type="button"
+                          onClick={() => setEditing({ ...asset })}
+                          title={seo.missing.join(' · ')}
+                          className={`px-2 py-0.5 rounded-full border text-[11.5px] font-semibold tabular-nums cursor-pointer ${scoreBadgeClass(
+                            seo.level
+                          )}`}
+                        >
+                          {seo.score}/100
+                        </button>
+                      </td>
+                      <td className="py-2.5 px-3 text-[12px] text-[#5F6368] whitespace-nowrap tabular-nums">
+                        <div>
+                          {asset.sizeBytes ? formatBytes(asset.sizeBytes) : '—'}
+                          {saved ? (
+                            <span className="ml-1 text-[#137333] font-medium">(-{saved}%)</span>
+                          ) : null}
+                        </div>
+                        {asset.width && asset.height ? (
+                          <div className="text-[11px] text-[#70757A]">
+                            {asset.width}×{asset.height}
+                          </div>
+                        ) : null}
+                      </td>
                       <td className="py-2.5 px-3 text-[#5F6368]">{asset.category}</td>
-                      <td className="py-2.5 px-3 text-[#5F6368] tabular-nums">{asset.addedAt}</td>
                       <td className="py-2.5 px-4 text-right whitespace-nowrap">
                         <div className="inline-flex items-center gap-3 text-[12.5px]">
                           <button
                             type="button"
-                            onClick={() => handleCopy(asset.id, asset.url)}
+                            onClick={() => handleCopy(`url-${asset.id}`, asset.url)}
                             className="font-medium text-[#1A73E8] hover:underline cursor-pointer"
                           >
-                            {copiedId === asset.id ? 'Copied' : 'Copy'}
+                            {copiedKey === `url-${asset.id}` ? 'Copied' : 'URL'}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              handleCopy(
+                                `html-${asset.id}`,
+                                buildImgHtmlSnippet(asset),
+                                'Copied SEO <img> HTML tag.'
+                              )
+                            }
+                            className="text-[#5F6368] hover:text-[#202124] cursor-pointer"
+                          >
+                            {copiedKey === `html-${asset.id}` ? 'Copied' : 'HTML'}
                           </button>
                           <button
                             type="button"
                             onClick={() => setEditing({ ...asset })}
                             className="text-[#5F6368] hover:text-[#202124] cursor-pointer"
                           >
-                            Edit
+                            SEO
                           </button>
                           {confirmDeleteId === asset.id ? (
                             <>
@@ -760,20 +1056,29 @@ export function AdminMedia({ onNotify }: AdminMediaProps) {
         </div>
       )}
 
-      {/* Edit Metadata Modal */}
-      {editing && (
+      {/* Edit Image SEO & Metadata Modal */}
+      {editing && editingSeo && (
         <div
           className="fixed inset-0 z-50 bg-[#202124]/45 flex items-center justify-center p-4"
           onClick={() => setEditing(null)}
         >
           <div
-            className="w-full max-w-md bg-white border border-[#DADCE0] rounded-2xl shadow-xl overflow-hidden"
+            className="w-full max-w-xl bg-white border border-[#DADCE0] rounded-2xl shadow-xl overflow-hidden max-h-[92vh] flex flex-col"
             onClick={(e) => e.stopPropagation()}
           >
-            <div className="px-6 py-4 border-b border-[#E8EAED] flex items-center justify-between">
-              <h2 className="font-display text-[17px] font-semibold text-[#202124]">
-                Edit media asset
-              </h2>
+            <div className="px-6 py-4 border-b border-[#E8EAED] flex items-center justify-between gap-4">
+              <div className="flex items-center gap-3 min-w-0">
+                <h2 className="font-display text-[17px] font-semibold text-[#202124] truncate">
+                  Edit Image SEO & metadata
+                </h2>
+                <span
+                  className={`px-2.5 py-0.5 rounded-full border text-[11.5px] font-semibold tabular-nums shrink-0 ${scoreBadgeClass(
+                    editingSeo.level
+                  )}`}
+                >
+                  SEO {editingSeo.score}/100
+                </span>
+              </div>
               <button
                 type="button"
                 onClick={() => setEditing(null)}
@@ -782,34 +1087,195 @@ export function AdminMedia({ onNotify }: AdminMediaProps) {
                 <X className="w-4 h-4" />
               </button>
             </div>
-            <div className="p-6 space-y-3.5 text-[13px]">
+
+            <div className="p-6 space-y-4 text-[13px] overflow-y-auto">
+              <div className="flex items-center gap-4 p-3 rounded-xl bg-[#F8F9FA] border border-[#E8EAED]">
+                <img
+                  src={editing.url}
+                  alt={editing.altText || editing.label}
+                  referrerPolicy="no-referrer"
+                  className="w-20 h-14 rounded-lg object-cover border border-[#DADCE0] bg-white shrink-0"
+                />
+                <div className="min-w-0 flex-1 space-y-1 text-[12px] text-[#5F6368]">
+                  <div className="font-medium text-[#202124] truncate">
+                    {editing.fileName || editing.url.split('/').pop()}
+                  </div>
+                  <div className="flex flex-wrap items-center gap-x-2">
+                    {editing.width && editing.height ? (
+                      <span>
+                        {editing.width}×{editing.height}px
+                      </span>
+                    ) : null}
+                    {editing.sizeBytes ? <span>{formatBytes(editing.sizeBytes)}</span> : null}
+                    {editing.originalSizeBytes &&
+                    editing.sizeBytes &&
+                    editing.sizeBytes < editing.originalSizeBytes ? (
+                      <span className="text-[#137333] font-medium">
+                        (saved {formatBytes(editing.originalSizeBytes - editing.sizeBytes)}, -
+                        {savingsPct(editing)}%)
+                      </span>
+                    ) : null}
+                    {editing.mimeType ? <span className="uppercase">{editing.mimeType.replace('image/', '')}</span> : null}
+                  </div>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                <div className="sm:col-span-2">
+                  <label className="block text-[12px] font-medium text-[#5F6368] mb-1">Label</label>
+                  <input
+                    type="text"
+                    value={editing.label}
+                    onChange={(e) =>
+                      setEditing((prev) => (prev ? { ...prev, label: e.target.value } : prev))
+                    }
+                    className="w-full h-10 px-3 rounded-lg border border-[#DADCE0]"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[12px] font-medium text-[#5F6368] mb-1">Folder</label>
+                  <select
+                    value={editing.category}
+                    onChange={(e) =>
+                      setEditing((prev) => (prev ? { ...prev, category: e.target.value } : prev))
+                    }
+                    className="w-full h-10 px-3 rounded-lg border border-[#DADCE0] bg-white"
+                  >
+                    {FOLDERS.filter((f) => f !== 'All').map((folder) => (
+                      <option key={folder} value={folder}>
+                        {folder}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+
               <div>
-                <label className="block text-[12px] font-medium text-[#5F6368] mb-1">Label</label>
+                <div className="flex items-center justify-between gap-2 mb-1">
+                  <label className="text-[12px] font-medium text-[#5F6368]">
+                    Alt text (for Google Images & accessibility)
+                  </label>
+                  <div className="flex items-center gap-2">
+                    <span
+                      className={`text-[11px] tabular-nums ${
+                        (editing.altText?.length || 0) > 125 ? 'text-[#C5221F]' : 'text-[#70757A]'
+                      }`}
+                    >
+                      {editing.altText?.length || 0}/125
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setEditing((prev) =>
+                          prev
+                            ? {
+                                ...prev,
+                                altText: generateAltTextFromName(prev.label || prev.fileName || ''),
+                              }
+                            : prev
+                        )
+                      }
+                      className="inline-flex items-center gap-1 text-[11.5px] font-medium text-[#1A73E8] hover:underline cursor-pointer"
+                    >
+                      <Sparkles className="w-3 h-3" />
+                      Auto-fill
+                    </button>
+                  </div>
+                </div>
                 <input
                   type="text"
-                  value={editing.label}
+                  maxLength={200}
+                  value={editing.altText ?? ''}
                   onChange={(e) =>
-                    setEditing((prev) => (prev ? { ...prev, label: e.target.value } : prev))
+                    setEditing((prev) => (prev ? { ...prev, altText: e.target.value } : prev))
                   }
+                  placeholder="Describe what the image shows using natural keywords"
                   className="w-full h-10 px-3 rounded-lg border border-[#DADCE0]"
                 />
               </div>
-              <div>
-                <label className="block text-[12px] font-medium text-[#5F6368] mb-1">Folder</label>
-                <select
-                  value={editing.category}
-                  onChange={(e) =>
-                    setEditing((prev) => (prev ? { ...prev, category: e.target.value } : prev))
-                  }
-                  className="w-full h-10 px-3 rounded-lg border border-[#DADCE0] bg-white"
-                >
-                  {FOLDERS.filter((f) => f !== 'All').map((folder) => (
-                    <option key={folder} value={folder}>
-                      {folder}
-                    </option>
-                  ))}
-                </select>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-[12px] font-medium text-[#5F6368] mb-1">
+                    Image title attribute
+                  </label>
+                  <input
+                    type="text"
+                    maxLength={160}
+                    value={editing.titleText ?? ''}
+                    onChange={(e) =>
+                      setEditing((prev) => (prev ? { ...prev, titleText: e.target.value } : prev))
+                    }
+                    placeholder="Short hover title"
+                    className="w-full h-10 px-3 rounded-lg border border-[#DADCE0]"
+                  />
+                </div>
+                <div>
+                  <div className="flex items-center justify-between mb-1">
+                    <label className="text-[12px] font-medium text-[#5F6368]">SEO filename</label>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setEditing((prev) =>
+                          prev
+                            ? {
+                                ...prev,
+                                fileName: slugifyImageFileName(
+                                  prev.label || prev.fileName || 'image',
+                                  prev.mimeType
+                                ),
+                              }
+                            : prev
+                        )
+                      }
+                      className="text-[11px] font-medium text-[#1A73E8] hover:underline cursor-pointer"
+                    >
+                      Slugify
+                    </button>
+                  </div>
+                  <input
+                    type="text"
+                    maxLength={160}
+                    value={editing.fileName ?? ''}
+                    onChange={(e) =>
+                      setEditing((prev) => (prev ? { ...prev, fileName: e.target.value } : prev))
+                    }
+                    placeholder="keyword-image-name.webp"
+                    className="w-full h-10 px-3 rounded-lg border border-[#DADCE0] font-mono text-[12px]"
+                  />
+                </div>
               </div>
+
+              <div>
+                <label className="block text-[12px] font-medium text-[#5F6368] mb-1">Caption</label>
+                <input
+                  type="text"
+                  maxLength={300}
+                  value={editing.caption ?? ''}
+                  onChange={(e) =>
+                    setEditing((prev) => (prev ? { ...prev, caption: e.target.value } : prev))
+                  }
+                  placeholder="Optional caption shown below the image"
+                  className="w-full h-10 px-3 rounded-lg border border-[#DADCE0]"
+                />
+              </div>
+
+              <div>
+                <label className="block text-[12px] font-medium text-[#5F6368] mb-1">
+                  Description / SEO context
+                </label>
+                <textarea
+                  rows={2}
+                  maxLength={500}
+                  value={editing.description ?? ''}
+                  onChange={(e) =>
+                    setEditing((prev) => (prev ? { ...prev, description: e.target.value } : prev))
+                  }
+                  placeholder="Optional long description for internal search and image context"
+                  className="w-full px-3 py-2 rounded-lg border border-[#DADCE0]"
+                />
+              </div>
+
               <div>
                 <label className="block text-[12px] font-medium text-[#5F6368] mb-1">URL</label>
                 <input
@@ -818,23 +1284,63 @@ export function AdminMedia({ onNotify }: AdminMediaProps) {
                   onChange={(e) =>
                     setEditing((prev) => (prev ? { ...prev, url: e.target.value } : prev))
                   }
-                  className="w-full h-10 px-3 rounded-lg border border-[#DADCE0]"
+                  className="w-full h-10 px-3 rounded-lg border border-[#DADCE0] font-mono text-[12px]"
                 />
               </div>
-              <div className="pt-2 flex justify-end gap-2">
+
+              {/* Live SEO Checklist */}
+              <div className="rounded-xl border border-[#E8EAED] bg-[#F8F9FA] p-3.5 space-y-1.5 text-[12px]">
+                <div className="font-semibold text-[#202124] mb-1">Image SEO checklist</div>
+                {[
+                  { ok: editingSeo.checks.goodAltLength, text: 'Descriptive alt text (10–125 characters)' },
+                  { ok: editingSeo.checks.seoFileName, text: 'Lowercase hyphenated SEO filename' },
+                  { ok: editingSeo.checks.optimizedOrNextGen, text: 'WebP/AVIF format or under 300 KB' },
+                  { ok: editingSeo.checks.hasTitleOrCaption, text: 'Title or caption provided' },
+                  { ok: editingSeo.checks.hasDimensions, text: 'Width & height stored (prevents layout shift)' },
+                ].map((item) => (
+                  <div key={item.text} className="flex items-center gap-2">
+                    <CheckCircle2
+                      className={`w-3.5 h-3.5 shrink-0 ${
+                        item.ok ? 'text-[#137333]' : 'text-[#BDC1C6]'
+                      }`}
+                    />
+                    <span className={item.ok ? 'text-[#202124]' : 'text-[#70757A]'}>
+                      {item.text}
+                    </span>
+                  </div>
+                ))}
+              </div>
+            </div>
+
+            <div className="px-6 py-3.5 border-t border-[#E8EAED] flex flex-wrap items-center justify-between gap-2 bg-white">
+              <button
+                type="button"
+                onClick={() =>
+                  handleCopy(
+                    `modal-html-${editing.id}`,
+                    buildImgHtmlSnippet(editing),
+                    'Copied SEO <img> HTML tag.'
+                  )
+                }
+                className="inline-flex items-center gap-1.5 h-9 px-4 rounded-full border border-[#DADCE0] text-[12.5px] font-medium text-[#3C4043] hover:bg-[#F8F9FA] cursor-pointer"
+              >
+                <Code2 className="w-3.5 h-3.5" />
+                {copiedKey === `modal-html-${editing.id}` ? 'Copied tag' : 'Copy <img> tag'}
+              </button>
+              <div className="flex items-center gap-2">
                 <button
                   type="button"
                   onClick={() => setEditing(null)}
-                  className="h-9 px-4 rounded-full border border-[#DADCE0] cursor-pointer"
+                  className="h-9 px-4 rounded-full border border-[#DADCE0] text-[13px] cursor-pointer"
                 >
                   Cancel
                 </button>
                 <button
                   type="button"
                   onClick={() => void handleSaveEdit()}
-                  className="h-9 px-5 rounded-full bg-[#1A73E8] text-white font-medium hover:bg-[#1765CC] cursor-pointer"
+                  className="h-9 px-5 rounded-full bg-[#1A73E8] text-white text-[13px] font-medium hover:bg-[#1765CC] cursor-pointer"
                 >
-                  Save changes
+                  Save SEO
                 </button>
               </div>
             </div>
@@ -852,22 +1358,40 @@ export function AdminMedia({ onNotify }: AdminMediaProps) {
             className="max-w-3xl w-full bg-white rounded-2xl overflow-hidden shadow-2xl"
             onClick={(e) => e.stopPropagation()}
           >
-            <div className="px-5 py-3.5 border-b border-[#E8EAED] flex items-center justify-between gap-4">
+            <div className="px-5 py-3.5 border-b border-[#E8EAED] flex flex-wrap items-center justify-between gap-3">
               <div className="min-w-0">
                 <div className="text-[14.5px] font-semibold text-[#202124] truncate">
                   {previewAsset.label}
                 </div>
                 <div className="text-[12px] text-[#5F6368]">
                   {previewAsset.category} · {previewAsset.addedAt}
+                  {previewAsset.width && previewAsset.height
+                    ? ` · ${previewAsset.width}×${previewAsset.height}`
+                    : ''}
+                  {previewAsset.sizeBytes ? ` · ${formatBytes(previewAsset.sizeBytes)}` : ''}
                 </div>
               </div>
               <div className="flex items-center gap-2 shrink-0">
                 <button
                   type="button"
-                  onClick={() => handleCopy(previewAsset.id, previewAsset.url)}
+                  onClick={() =>
+                    handleCopy(
+                      `preview-html-${previewAsset.id}`,
+                      buildImgHtmlSnippet(previewAsset),
+                      'Copied SEO <img> HTML tag.'
+                    )
+                  }
+                  className="inline-flex items-center gap-1.5 h-8 px-3 rounded-full border border-[#DADCE0] text-[12.5px] font-medium text-[#3C4043] hover:bg-[#F8F9FA] cursor-pointer"
+                >
+                  <Code2 className="w-3.5 h-3.5" />
+                  {copiedKey === `preview-html-${previewAsset.id}` ? 'Copied' : '<img>'}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleCopy(`preview-url-${previewAsset.id}`, previewAsset.url)}
                   className="inline-flex items-center gap-1.5 h-8 px-3 rounded-full border border-[#DADCE0] text-[12.5px] font-medium text-[#1A73E8] hover:bg-[#F8F9FA] cursor-pointer"
                 >
-                  {copiedId === previewAsset.id ? (
+                  {copiedKey === `preview-url-${previewAsset.id}` ? (
                     <>
                       <Check className="w-3.5 h-3.5 text-[#1E8E3E]" />
                       Copied
@@ -875,9 +1399,17 @@ export function AdminMedia({ onNotify }: AdminMediaProps) {
                   ) : (
                     <>
                       <Copy className="w-3.5 h-3.5" />
-                      Copy URL
+                      URL
                     </>
                   )}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setEditing({ ...previewAsset })}
+                  className="inline-flex items-center gap-1.5 h-8 px-3 rounded-full border border-[#DADCE0] text-[12.5px] font-medium text-[#3C4043] hover:bg-[#F8F9FA] cursor-pointer"
+                >
+                  <Pencil className="w-3.5 h-3.5" />
+                  SEO
                 </button>
                 <button
                   type="button"
@@ -897,13 +1429,18 @@ export function AdminMedia({ onNotify }: AdminMediaProps) {
                 </button>
               </div>
             </div>
-            <div className="bg-[#F8F9FA] p-6 flex items-center justify-center max-h-[70vh]">
+            <div className="bg-[#F8F9FA] p-6 flex flex-col items-center justify-center max-h-[70vh] gap-3">
               <img
                 src={previewAsset.url}
-                alt={previewAsset.label}
+                alt={previewAsset.altText || previewAsset.label}
                 referrerPolicy="no-referrer"
-                className="max-h-[60vh] max-w-full object-contain rounded-lg"
+                className="max-h-[55vh] max-w-full object-contain rounded-lg"
               />
+              {previewAsset.altText && (
+                <p className="text-[12px] text-[#5F6368] text-center max-w-xl">
+                  <span className="font-medium text-[#202124]">Alt:</span> {previewAsset.altText}
+                </p>
+              )}
             </div>
           </div>
         </div>

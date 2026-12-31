@@ -58,7 +58,7 @@ jobs:
           cd /home/igdmacom/repositories/igdma-website
           git pull --ff-only origin main
           npm install --no-package-lock --legacy-peer-deps
-          mkdir -p dist tmp
+          mkdir -p dist tmp uploads
           REMOTE
 
       - name: Upload production build

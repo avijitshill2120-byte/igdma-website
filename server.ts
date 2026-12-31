@@ -940,18 +940,61 @@ function sanitizeBaseName(raw: string): string {
     .toLowerCase()
     .replace(/[^a-z0-9]+/g, '-')
     .replace(/^-+|-+$/g, '')
-    .slice(0, 40);
-  return slug || 'media';
+    .slice(0, 72);
+  return slug || 'image';
+}
+
+function parseMediaUploadBody(req: Request, res: Response, next: NextFunction) {
+  const ct = (req.headers['content-type'] || '').toLowerCase();
+  if (ct.startsWith('application/octet-stream') || ct.startsWith('image/')) {
+    express.raw({ type: ['application/octet-stream', 'image/*'], limit: '10mb' })(
+      req,
+      res,
+      (err) => {
+        if (err) {
+          const code = (err as { type?: string }).type;
+          res.status(code === 'entity.too.large' ? 413 : 400).json({
+            error:
+              code === 'entity.too.large'
+                ? 'Image exceeds the 8 MB upload limit.'
+                : 'Could not read uploaded image body.',
+          });
+          return;
+        }
+        next();
+      }
+    );
+    return;
+  }
+
+  express.json({ limit: '12mb' })(req, res, (err) => {
+    if (err) {
+      const code = (err as { type?: string }).type;
+      res.status(code === 'entity.too.large' ? 413 : 400).json({
+        error:
+          code === 'entity.too.large'
+            ? 'Image exceeds the 8 MB upload limit.'
+            : 'Invalid upload request payload.',
+      });
+      return;
+    }
+    next();
+  });
 }
 
 async function startServer() {
-  fs.mkdirSync(UPLOADS_DIR, { recursive: true });
+  try {
+    fs.mkdirSync(UPLOADS_DIR, { recursive: true });
+  } catch (err) {
+    console.error('Could not create uploads directory on startup:', err);
+  }
   const app = express();
 
   app.use(
     '/uploads',
     (_req, res, next) => {
       res.setHeader('X-Content-Type-Options', 'nosniff');
+      res.setHeader('Cache-Control', 'public, max-age=2592000');
       next();
     },
     express.static(UPLOADS_DIR, {
@@ -966,15 +1009,49 @@ async function startServer() {
 
   app.post(
     '/api/admin/media/upload',
-    express.json({ limit: '12mb' }),
     verifyAdminMiddleware,
+    parseMediaUploadBody,
     async (req: AuthenticatedRequest, res) => {
       try {
-        const body = (req.body && typeof req.body === 'object' ? req.body : {}) as Record<
-          string,
-          unknown
-        >;
-        const rawMime = typeof body.mimeType === 'string' ? body.mimeType.trim().toLowerCase() : '';
+        let rawMime = '';
+        let rawName = 'image';
+        let buffer: Buffer;
+
+        if (Buffer.isBuffer(req.body)) {
+          const headerMime = String(req.headers['x-mime-type'] || '').trim().toLowerCase();
+          const contentTypeMime = String(req.headers['content-type'] || '')
+            .split(';')[0]
+            .trim()
+            .toLowerCase();
+          rawMime =
+            headerMime ||
+            (contentTypeMime.startsWith('image/') ? contentTypeMime : '');
+          const encodedName = String(req.headers['x-file-name'] || '').trim();
+          try {
+            rawName = encodedName ? decodeURIComponent(encodedName) : 'image';
+          } catch {
+            rawName = encodedName || 'image';
+          }
+          buffer = req.body;
+        } else {
+          const body = (req.body && typeof req.body === 'object' ? req.body : {}) as Record<
+            string,
+            unknown
+          >;
+          rawMime = typeof body.mimeType === 'string' ? body.mimeType.trim().toLowerCase() : '';
+          rawName = typeof body.fileName === 'string' ? body.fileName : 'image';
+          const rawData = typeof body.dataBase64 === 'string' ? body.dataBase64.trim() : '';
+          const commaIdx = rawData.indexOf(',');
+          const cleanBase64 =
+            rawData.startsWith('data:') && commaIdx !== -1 ? rawData.slice(commaIdx + 1) : rawData;
+
+          if (!cleanBase64) {
+            res.status(400).json({ error: 'Missing image file data.' });
+            return;
+          }
+          buffer = Buffer.from(cleanBase64, 'base64');
+        }
+
         const spec = ALLOWED_IMAGE_TYPES[rawMime];
         if (!spec) {
           res.status(400).json({
@@ -983,17 +1060,6 @@ async function startServer() {
           return;
         }
 
-        const rawData = typeof body.dataBase64 === 'string' ? body.dataBase64.trim() : '';
-        const commaIdx = rawData.indexOf(',');
-        const cleanBase64 =
-          rawData.startsWith('data:') && commaIdx !== -1 ? rawData.slice(commaIdx + 1) : rawData;
-
-        if (!cleanBase64) {
-          res.status(400).json({ error: 'Missing image file data.' });
-          return;
-        }
-
-        const buffer = Buffer.from(cleanBase64, 'base64');
         if (buffer.length === 0 || buffer.length > MAX_UPLOAD_BYTES) {
           res.status(400).json({ error: 'Image must be between 1 byte and 8 MB.' });
           return;
@@ -1006,9 +1072,9 @@ async function startServer() {
           return;
         }
 
-        const rawName = typeof body.fileName === 'string' ? body.fileName : 'media';
+        await fs.promises.mkdir(UPLOADS_DIR, { recursive: true });
         const base = sanitizeBaseName(rawName);
-        const fileName = `${base}-${Date.now()}-${crypto.randomBytes(6).toString('hex')}${spec.ext}`;
+        const fileName = `${base}-${crypto.randomBytes(4).toString('hex')}${spec.ext}`;
         const resolvedPath = path.resolve(UPLOADS_DIR, fileName);
 
         if (!resolvedPath.startsWith(UPLOADS_DIR + path.sep)) {
@@ -1024,8 +1090,21 @@ async function startServer() {
           mimeType: rawMime,
         });
       } catch (error) {
+        const fsErr = error as NodeJS.ErrnoException;
         console.error('Media upload failed:', error);
-        res.status(500).json({ error: 'Could not save uploaded image.' });
+        if (fsErr.code === 'EACCES' || fsErr.code === 'EROFS') {
+          res.status(500).json({
+            error: 'Server uploads folder is not writable. Check folder permissions on hosting.',
+          });
+          return;
+        }
+        if (fsErr.code === 'ENOSPC') {
+          res.status(507).json({
+            error: 'Server disk is full. Free storage space and try again.',
+          });
+          return;
+        }
+        res.status(500).json({ error: 'Could not save uploaded image on server.' });
       }
     }
   );
