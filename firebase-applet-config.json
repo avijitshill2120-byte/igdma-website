@@ -1,0 +1,12 @@
+{
+  "projectId": "igdma-web",
+  "appId": "1:637821084083:web:933b20a4d54f22ce606bc6",
+  "apiKey": "AIzaSyDR3lAchaNNrq40ZkAhyck0V9gS8JImYp0",
+  "authDomain": "igdma-web.firebaseapp.com",
+  "firestoreDatabaseId": "ai-studio-igdma-36f366cb-5431-4c75-bd20-0b24c32c753e",
+  "storageBucket": "igdma-web.firebasestorage.app",
+  "messagingSenderId": "637821084083",
+  "measurementId": "",
+  "oAuthClientId": "637821084083-528g8om2sc8qovrluugccihdcs77asnl.apps.googleusercontent.com",
+  "recaptchaSiteKey": ""
+}
