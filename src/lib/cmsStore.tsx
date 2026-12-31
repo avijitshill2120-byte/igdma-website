@@ -1352,11 +1352,13 @@ interface CmsContextValue {
   updateLead: (leadId: string, patch: Partial<Omit<CrmLead, 'id' | 'createdAt'>>) => Promise<void>;
   deleteLead: (leadId: string) => Promise<void>;
   addMedia: (input: { label: string; url: string; category: string }) => Promise<void>;
+  uploadMediaFile: (file: File, category: string, customLabel?: string) => Promise<MediaAsset>;
   updateMedia: (
     mediaId: string,
     patch: { label?: string; category?: string; url?: string }
   ) => Promise<void>;
   deleteMedia: (mediaId: string) => Promise<void>;
+  bulkDeleteMedia: (mediaIds: string[]) => Promise<number>;
   admins: AdminRecord[];
   addAdmin: (uid: string, email: string, aiRole?: AiRole) => Promise<void>;
   updateAdminAiAccess: (uid: string, aiRole: AiRole, aiPermissions: AiPermissions) => Promise<void>;
@@ -2504,7 +2506,7 @@ export function CmsProvider({ children }: { children: ReactNode }) {
         services: loadedServices.length > 0 ? loadedServices : prev.services,
         caseStudies: loadedCaseStudies.length > 0 ? loadedCaseStudies : prev.caseStudies,
         leads: loadedLeads,
-        media: loadedMedia.length > 0 ? loadedMedia : DEFAULT_MEDIA,
+        media: anySeeded ? loadedMedia : loadedMedia.length > 0 ? loadedMedia : DEFAULT_MEDIA,
         settings: settingsSnap.exists() ? loadedSettings : prev.settings,
       }));
       setStorageError(null);
@@ -3649,39 +3651,137 @@ export function CmsProvider({ children }: { children: ReactNode }) {
     }
   }, [recordActivity]);
 
-  const addMedia = useCallback(async (input: { label: string; url: string; category: string }) => {
-    const mediaId = `media-${Date.now()}`;
-    const addedAt = new Date().toISOString().slice(0, 10);
-    const cleanUrl = input.url.trim().slice(0, 2048);
-    const assetPayload = {
-      label: (input.label.trim() || 'Untitled asset').slice(0, 140),
-      url: cleanUrl,
-      category: (input.category || 'Uploads').slice(0, 40),
-      builtIn: false,
-      addedAt,
-      createdAt: serverTimestamp(),
-    };
-    const path = `media/${mediaId}`;
-    try {
-      await setDoc(doc(db, 'media', mediaId), assetPayload);
-      const asset: MediaAsset = {
-        id: mediaId,
-        label: assetPayload.label,
-        url: assetPayload.url,
-        category: assetPayload.category,
+  const addMedia = useCallback(
+    async (input: { label: string; url: string; category: string }) => {
+      const mediaId = `media-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+      const addedAt = new Date().toISOString().slice(0, 10);
+      const cleanUrl = input.url.trim().slice(0, 2048);
+      const assetPayload = {
+        label: (input.label.trim() || 'Untitled asset').slice(0, 140),
+        url: cleanUrl,
+        category: (input.category || 'Uploads').slice(0, 40),
         builtIn: false,
         addedAt,
+        createdAt: serverTimestamp(),
       };
-      setState((prev) => ({
-        ...prev,
-        media: [asset, ...prev.media],
-      }));
-      setStorageError(null);
-    } catch (error) {
-      setStorageError('Failed to add media asset to Firestore.');
-      handleFirestoreError(error, OperationType.CREATE, path);
-    }
-  }, []);
+      const path = `media/${mediaId}`;
+      try {
+        await setDoc(doc(db, 'media', mediaId), assetPayload);
+        const asset: MediaAsset = {
+          id: mediaId,
+          label: assetPayload.label,
+          url: assetPayload.url,
+          category: assetPayload.category,
+          builtIn: false,
+          addedAt,
+        };
+        setState((prev) => ({
+          ...prev,
+          media: [asset, ...prev.media],
+        }));
+        setStorageError(null);
+        recordActivity('media.add', assetPayload.label, `Added media URL to ${assetPayload.category}`);
+      } catch (error) {
+        setStorageError('Failed to add media asset to Firestore.');
+        handleFirestoreError(error, OperationType.CREATE, path);
+      }
+    },
+    [recordActivity]
+  );
+
+  const uploadMediaFile = useCallback(
+    async (file: File, category: string, customLabel?: string): Promise<MediaAsset> => {
+      const allowedMimes = ['image/png', 'image/jpeg', 'image/webp', 'image/gif', 'image/avif'];
+      const mimeType = file.type.toLowerCase();
+      if (!allowedMimes.includes(mimeType)) {
+        throw new Error('Only PNG, JPG, WebP, GIF, and AVIF images can be uploaded.');
+      }
+      if (file.size <= 0 || file.size > 8 * 1024 * 1024) {
+        throw new Error('Image must be 8 MB or smaller.');
+      }
+
+      const currentUser = auth.currentUser;
+      if (!currentUser) {
+        throw new Error('Sign in as an admin to upload media files.');
+      }
+      const idToken = await currentUser.getIdToken();
+
+      const dataBase64 = await new Promise<string>((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => {
+          if (typeof reader.result === 'string') resolve(reader.result);
+          else reject(new Error('Could not read file data.'));
+        };
+        reader.onerror = () => reject(new Error('Could not read selected file.'));
+        reader.readAsDataURL(file);
+      });
+
+      const response = await fetch('/api/admin/media/upload', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${idToken}`,
+        },
+        body: JSON.stringify({
+          fileName: file.name,
+          mimeType,
+          dataBase64,
+        }),
+      });
+
+      const payload = (await response.json().catch(() => ({}))) as {
+        url?: string;
+        error?: string;
+      };
+      if (!response.ok || !payload.url) {
+        throw new Error(payload.error || 'Upload failed.');
+      }
+
+      const fallbackLabel = file.name.replace(/\.[^.]+$/, '').replace(/[-_]+/g, ' ').trim();
+      const mediaId = `media-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+      const addedAt = new Date().toISOString().slice(0, 10);
+      const assetPayload = {
+        label: (customLabel?.trim() || fallbackLabel || 'Uploaded image').slice(0, 140),
+        url: payload.url.slice(0, 2048),
+        category: (category || 'Uploads').slice(0, 40),
+        builtIn: false,
+        addedAt,
+        createdAt: serverTimestamp(),
+      };
+
+      const path = `media/${mediaId}`;
+      try {
+        await setDoc(doc(db, 'media', mediaId), assetPayload);
+        const asset: MediaAsset = {
+          id: mediaId,
+          label: assetPayload.label,
+          url: assetPayload.url,
+          category: assetPayload.category,
+          builtIn: false,
+          addedAt,
+        };
+        setState((prev) => ({
+          ...prev,
+          media: [asset, ...prev.media],
+        }));
+        setStorageError(null);
+        recordActivity('media.upload', assetPayload.label, `Uploaded file to ${assetPayload.category}`);
+        return asset;
+      } catch (error) {
+        // Best-effort cleanup of orphaned uploaded file if Firestore write fails.
+        const uploadedName = payload.url.replace(/^\/uploads\//, '');
+        if (uploadedName && !uploadedName.includes('/')) {
+          void fetch(`/api/admin/media/file/${encodeURIComponent(uploadedName)}`, {
+            method: 'DELETE',
+            headers: { Authorization: `Bearer ${idToken}` },
+          }).catch(() => undefined);
+        }
+        setStorageError('Failed to save uploaded media to Firestore.');
+        handleFirestoreError(error, OperationType.CREATE, path);
+      }
+    },
+    [recordActivity]
+  );
 
   const updateMedia = useCallback(
     async (mediaId: string, patch: { label?: string; category?: string; url?: string }) => {
@@ -3716,22 +3816,73 @@ export function CmsProvider({ children }: { children: ReactNode }) {
     []
   );
 
-  const deleteMedia = useCallback(async (mediaId: string) => {
-    const target = state.media.find((item) => item.id === mediaId);
-    if (!target || target.builtIn) return;
-    const path = `media/${mediaId}`;
+  const removeUploadedFileIfLocal = useCallback(async (assetUrl: string) => {
+    if (!assetUrl.startsWith('/uploads/')) return;
+    const filename = assetUrl.slice('/uploads/'.length).split('?')[0];
+    if (!filename || filename.includes('/')) return;
+    const currentUser = auth.currentUser;
+    if (!currentUser) return;
     try {
-      await deleteDoc(doc(db, 'media', mediaId));
-      setState((prev) => ({
-        ...prev,
-        media: prev.media.filter((item) => item.id !== mediaId),
-      }));
-      setStorageError(null);
-    } catch (error) {
-      setStorageError('Failed to delete media asset from Firestore.');
-      handleFirestoreError(error, OperationType.DELETE, path);
+      const idToken = await currentUser.getIdToken();
+      await fetch(`/api/admin/media/file/${encodeURIComponent(filename)}`, {
+        method: 'DELETE',
+        headers: { Authorization: `Bearer ${idToken}` },
+      });
+    } catch {
+      // Non-fatal: Firestore document is already deleted.
     }
-  }, [state.media]);
+  }, []);
+
+  const deleteMedia = useCallback(
+    async (mediaId: string) => {
+      const target = state.media.find((item) => item.id === mediaId);
+      if (!target) return;
+      const path = `media/${mediaId}`;
+      try {
+        await deleteDoc(doc(db, 'media', mediaId));
+        await removeUploadedFileIfLocal(target.url);
+        setState((prev) => ({
+          ...prev,
+          media: prev.media.filter((item) => item.id !== mediaId),
+        }));
+        setStorageError(null);
+        recordActivity('media.delete', target.label, `Deleted media from ${target.category}`);
+      } catch (error) {
+        setStorageError('Failed to delete media asset from Firestore.');
+        handleFirestoreError(error, OperationType.DELETE, path);
+      }
+    },
+    [state.media, removeUploadedFileIfLocal, recordActivity]
+  );
+
+  const bulkDeleteMedia = useCallback(
+    async (mediaIds: string[]): Promise<number> => {
+      const uniqueIds = Array.from(new Set(mediaIds.filter(Boolean)));
+      if (uniqueIds.length === 0) return 0;
+      const targets = state.media.filter((item) => uniqueIds.includes(item.id));
+      if (targets.length === 0) return 0;
+      try {
+        const batch = writeBatch(db);
+        targets.forEach((item) => {
+          batch.delete(doc(db, 'media', item.id));
+        });
+        await batch.commit();
+        await Promise.all(targets.map((item) => removeUploadedFileIfLocal(item.url)));
+        const removedSet = new Set(targets.map((item) => item.id));
+        setState((prev) => ({
+          ...prev,
+          media: prev.media.filter((item) => !removedSet.has(item.id)),
+        }));
+        setStorageError(null);
+        recordActivity('media.bulkDelete', `${targets.length} assets`, 'Deleted selected media items');
+        return targets.length;
+      } catch (error) {
+        setStorageError('Failed to delete selected media assets from Firestore.');
+        handleFirestoreError(error, OperationType.DELETE, 'media/bulk-delete');
+      }
+    },
+    [state.media, removeUploadedFileIfLocal, recordActivity]
+  );
 
   const addAdmin = useCallback(
     async (uid: string, email: string, aiRole: AiRole = 'publisher') => {
@@ -5065,8 +5216,10 @@ export function CmsProvider({ children }: { children: ReactNode }) {
       updateLead,
       deleteLead,
       addMedia,
+      uploadMediaFile,
       updateMedia,
       deleteMedia,
+      bulkDeleteMedia,
       admins,
       addAdmin,
       updateAdminAiAccess,
@@ -5173,8 +5326,10 @@ export function CmsProvider({ children }: { children: ReactNode }) {
       updateLead,
       deleteLead,
       addMedia,
+      uploadMediaFile,
       updateMedia,
       deleteMedia,
+      bulkDeleteMedia,
       addAdmin,
       updateAdminAiAccess,
       removeAdmin,

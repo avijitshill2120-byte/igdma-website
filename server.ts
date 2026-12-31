@@ -1,4 +1,5 @@
 import 'dotenv/config';
+import crypto from 'crypto';
 import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
@@ -885,8 +886,181 @@ async function runOpenAiCompatiblePlan(
   }
 }
 
+const UPLOADS_DIR = path.resolve(__dirname, 'uploads');
+const MAX_UPLOAD_BYTES = 8 * 1024 * 1024;
+const SAFE_UPLOAD_FILENAME_RE = /^[a-zA-Z0-9_-]+\.(png|jpg|jpeg|webp|gif|avif)$/;
+
+const ALLOWED_IMAGE_TYPES: Record<string, { ext: string; check: (buf: Buffer) => boolean }> = {
+  'image/png': {
+    ext: '.png',
+    check: (b) =>
+      b.length >= 8 &&
+      b[0] === 0x89 &&
+      b[1] === 0x50 &&
+      b[2] === 0x4e &&
+      b[3] === 0x47 &&
+      b[4] === 0x0d &&
+      b[5] === 0x0a &&
+      b[6] === 0x1a &&
+      b[7] === 0x0a,
+  },
+  'image/jpeg': {
+    ext: '.jpg',
+    check: (b) => b.length >= 3 && b[0] === 0xff && b[1] === 0xd8 && b[2] === 0xff,
+  },
+  'image/webp': {
+    ext: '.webp',
+    check: (b) =>
+      b.length >= 12 &&
+      b.subarray(0, 4).toString('ascii') === 'RIFF' &&
+      b.subarray(8, 12).toString('ascii') === 'WEBP',
+  },
+  'image/gif': {
+    ext: '.gif',
+    check: (b) => {
+      if (b.length < 6) return false;
+      const head = b.subarray(0, 6).toString('ascii');
+      return head === 'GIF87a' || head === 'GIF89a';
+    },
+  },
+  'image/avif': {
+    ext: '.avif',
+    check: (b) => {
+      if (b.length < 12) return false;
+      const ftyp = b.subarray(4, 8).toString('ascii');
+      const brand = b.subarray(8, 12).toString('ascii');
+      return ftyp === 'ftyp' && (brand === 'avif' || brand === 'avis' || brand === 'mif1');
+    },
+  },
+};
+
+function sanitizeBaseName(raw: string): string {
+  const withoutExt = raw.replace(/\.[^.]+$/, '');
+  const slug = withoutExt
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .slice(0, 40);
+  return slug || 'media';
+}
+
 async function startServer() {
+  fs.mkdirSync(UPLOADS_DIR, { recursive: true });
   const app = express();
+
+  app.use(
+    '/uploads',
+    (_req, res, next) => {
+      res.setHeader('X-Content-Type-Options', 'nosniff');
+      next();
+    },
+    express.static(UPLOADS_DIR, {
+      dotfiles: 'ignore',
+      index: false,
+      maxAge: '30d',
+    }),
+    (_req, res) => {
+      res.status(404).json({ error: 'Uploaded file not found.' });
+    }
+  );
+
+  app.post(
+    '/api/admin/media/upload',
+    express.json({ limit: '12mb' }),
+    verifyAdminMiddleware,
+    async (req: AuthenticatedRequest, res) => {
+      try {
+        const body = (req.body && typeof req.body === 'object' ? req.body : {}) as Record<
+          string,
+          unknown
+        >;
+        const rawMime = typeof body.mimeType === 'string' ? body.mimeType.trim().toLowerCase() : '';
+        const spec = ALLOWED_IMAGE_TYPES[rawMime];
+        if (!spec) {
+          res.status(400).json({
+            error: 'Unsupported image format. Upload PNG, JPG, WebP, GIF, or AVIF files.',
+          });
+          return;
+        }
+
+        const rawData = typeof body.dataBase64 === 'string' ? body.dataBase64.trim() : '';
+        const commaIdx = rawData.indexOf(',');
+        const cleanBase64 =
+          rawData.startsWith('data:') && commaIdx !== -1 ? rawData.slice(commaIdx + 1) : rawData;
+
+        if (!cleanBase64) {
+          res.status(400).json({ error: 'Missing image file data.' });
+          return;
+        }
+
+        const buffer = Buffer.from(cleanBase64, 'base64');
+        if (buffer.length === 0 || buffer.length > MAX_UPLOAD_BYTES) {
+          res.status(400).json({ error: 'Image must be between 1 byte and 8 MB.' });
+          return;
+        }
+
+        if (!spec.check(buffer)) {
+          res.status(400).json({
+            error: 'File content does not match the declared image format.',
+          });
+          return;
+        }
+
+        const rawName = typeof body.fileName === 'string' ? body.fileName : 'media';
+        const base = sanitizeBaseName(rawName);
+        const fileName = `${base}-${Date.now()}-${crypto.randomBytes(6).toString('hex')}${spec.ext}`;
+        const resolvedPath = path.resolve(UPLOADS_DIR, fileName);
+
+        if (!resolvedPath.startsWith(UPLOADS_DIR + path.sep)) {
+          res.status(400).json({ error: 'Invalid upload destination.' });
+          return;
+        }
+
+        await fs.promises.writeFile(resolvedPath, buffer);
+        res.status(201).json({
+          url: `/uploads/${fileName}`,
+          fileName,
+          size: buffer.length,
+          mimeType: rawMime,
+        });
+      } catch (error) {
+        console.error('Media upload failed:', error);
+        res.status(500).json({ error: 'Could not save uploaded image.' });
+      }
+    }
+  );
+
+  app.delete(
+    '/api/admin/media/file/:filename',
+    verifyAdminMiddleware,
+    async (req: AuthenticatedRequest, res) => {
+      try {
+        const filename = String(req.params.filename || '').trim();
+        if (!SAFE_UPLOAD_FILENAME_RE.test(filename)) {
+          res.status(400).json({ error: 'Invalid filename.' });
+          return;
+        }
+        const resolvedPath = path.resolve(UPLOADS_DIR, filename);
+        if (!resolvedPath.startsWith(UPLOADS_DIR + path.sep)) {
+          res.status(400).json({ error: 'Invalid file path.' });
+          return;
+        }
+        try {
+          await fs.promises.unlink(resolvedPath);
+        } catch (unlinkErr) {
+          const code = (unlinkErr as NodeJS.ErrnoException).code;
+          if (code !== 'ENOENT') {
+            throw unlinkErr;
+          }
+        }
+        res.json({ ok: true });
+      } catch (error) {
+        console.error('Media file delete failed:', error);
+        res.status(500).json({ error: 'Could not remove uploaded file.' });
+      }
+    }
+  );
+
   app.use(express.json({ limit: '512kb' }));
 
   app.get('/api/admin-agent/models', verifyAdminMiddleware, async (req: AuthenticatedRequest, res) => {
