@@ -7,10 +7,25 @@ import express from 'express';
 import type { Request, Response, NextFunction } from 'express';
 import { GoogleGenAI } from '@google/genai';
 import {
+  deleteMysqlItem,
+  getActiveDbProvider,
   getMysqlStatus,
+  getMysqlTableCounts,
+  getPublicSiteDataFromMysql,
   initMysqlSchema,
+  isValidRecordId,
+  listMysqlCollection,
+  resolveAllowedTable,
   syncSnapshotToMysql,
+  upsertMysqlItem,
 } from './server/db/mysqlAdapter.ts';
+import {
+  createRateLimiter,
+  isValidEmail,
+  securityHeadersMiddleware,
+  sendSignedWebhook,
+  validateSafeWebhookUrl,
+} from './server/security.ts';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -994,6 +1009,112 @@ async function startServer() {
     console.error('Could not create uploads directory on startup:', err);
   }
   const app = express();
+  app.disable('x-powered-by');
+  app.set('trust proxy', 1);
+  app.use(securityHeadersMiddleware(IS_PROD));
+
+  const publicWriteLimiter = createRateLimiter({
+    name: 'public-write',
+    windowMs: 15 * 60 * 1000,
+    max: 30,
+    message: 'Too many submissions from this IP. Please try again in a few minutes.',
+  });
+  const adminApiLimiter = createRateLimiter({
+    name: 'admin-api',
+    windowMs: 60 * 1000,
+    max: 120,
+  });
+  const uploadLimiter = createRateLimiter({
+    name: 'media-upload',
+    windowMs: 60 * 1000,
+    max: 30,
+    message: 'Upload rate limit reached. Please wait a moment.',
+  });
+
+  app.use('/api/admin', adminApiLimiter);
+  app.use('/api/admin-agent', adminApiLimiter);
+
+  // Public health check for cPanel monitoring & GitHub Actions verification
+  app.get('/api/health', async (_req, res) => {
+    const dbStatus = await getMysqlStatus();
+    res.json({
+      ok: true,
+      status: 'healthy',
+      timestamp: new Date().toISOString(),
+      environment: IS_PROD ? 'production' : 'development',
+      dbProvider: dbStatus.activeProvider,
+      mysqlConnected: dbStatus.connected,
+    });
+  });
+
+  // Dynamic crawler-friendly robots.txt & sitemap.xml
+  app.get('/robots.txt', (req, res) => {
+    const base = (process.env.APP_URL || `${req.protocol}://${req.get('host') || 'igdma.com'}`).replace(/\/+$/, '');
+    res.type('text/plain').send(
+      [
+        'User-agent: *',
+        'Allow: /',
+        'Disallow: /admin',
+        'Disallow: /admin/',
+        'Disallow: /api/',
+        '',
+        `Sitemap: ${base}/sitemap.xml`,
+        '',
+      ].join('\n')
+    );
+  });
+
+  app.get('/sitemap.xml', async (req, res) => {
+    const base = (process.env.APP_URL || `${req.protocol}://${req.get('host') || 'igdma.com'}`).replace(/\/+$/, '');
+    const staticPaths = [
+      '/',
+      '/services',
+      '/solutions',
+      '/results',
+      '/tools',
+      '/insights',
+      '/pricing',
+      '/about',
+      '/careers',
+      '/contact',
+      '/blueprint',
+    ];
+    const urls = new Set<string>(staticPaths);
+
+    if (getActiveDbProvider() === 'mysql') {
+      try {
+        const data = await getPublicSiteDataFromMysql();
+        data.services.forEach((s) => {
+          if (typeof s.id === 'string' && s.id) urls.add(`/services/${s.id}`);
+        });
+        data.caseStudies.forEach((c) => {
+          if (typeof c.id === 'string' && c.id) urls.add(`/results/${c.id}`);
+        });
+        data.posts.forEach((p) => {
+          if (typeof p.id === 'string' && p.id) urls.add(`/insights/${p.id}`);
+        });
+        data.pages.forEach((p) => {
+          if (typeof p.id === 'string' && p.id) urls.add(`/p/${p.id}`);
+        });
+      } catch {
+        // Return static routes if MySQL is temporarily unavailable
+      }
+    }
+
+    const escapeXml = (s: string) =>
+      s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+
+    const body = Array.from(urls)
+      .map(
+        (p) =>
+          `  <url>\n    <loc>${escapeXml(`${base}${p}`)}</loc>\n    <changefreq>${p === '/' ? 'weekly' : 'monthly'}</changefreq>\n    <priority>${p === '/' ? '1.0' : '0.8'}</priority>\n  </url>`
+      )
+      .join('\n');
+
+    res
+      .type('application/xml')
+      .send(`<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n${body}\n</urlset>\n`);
+  });
 
   app.use(
     '/uploads',
@@ -1014,6 +1135,7 @@ async function startServer() {
 
   app.post(
     '/api/admin/media/upload',
+    uploadLimiter,
     verifyAdminMiddleware,
     parseMediaUploadBody,
     async (req: AuthenticatedRequest, res) => {
@@ -1171,6 +1293,184 @@ async function startServer() {
 
   app.use(express.json({ limit: '512kb' }));
 
+  // Public site-data read endpoint for MySQL mode (zero Firebase DB needed when DB_PROVIDER=mysql)
+  app.get('/api/public/site-data', async (_req, res) => {
+    if (getActiveDbProvider() !== 'mysql') {
+      res.json({ provider: 'firebase', message: 'Public data served by Firebase Firestore.' });
+      return;
+    }
+    try {
+      const data = await getPublicSiteDataFromMysql();
+      res.json(data);
+    } catch (error) {
+      res.status(503).json({
+        error: error instanceof Error ? error.message : 'Could not load public data from MySQL.',
+      });
+    }
+  });
+
+  // Rate-limited public lead & subscriber capture endpoints (saves to MySQL + optional signed webhook)
+  app.post('/api/public/leads', publicWriteLimiter, async (req, res) => {
+    try {
+      const body = (req.body && typeof req.body === 'object' ? req.body : {}) as Record<string, unknown>;
+      const name = typeof body.name === 'string' ? body.name.trim().slice(0, 160) : '';
+      const email = typeof body.email === 'string' ? body.email.trim().toLowerCase() : '';
+      if (!name || !isValidEmail(email)) {
+        res.status(400).json({ error: 'Please provide a valid name and email address.' });
+        return;
+      }
+
+      const id = `lead-${Date.now()}-${crypto.randomBytes(4).toString('hex')}`;
+      const record = {
+        id,
+        name,
+        email,
+        company: typeof body.company === 'string' ? body.company.trim().slice(0, 160) : '',
+        website: typeof body.website === 'string' ? body.website.trim().slice(0, 300) : '',
+        budget: typeof body.budget === 'string' ? body.budget.trim().slice(0, 80) : '',
+        message: typeof body.message === 'string' ? body.message.trim().slice(0, 2000) : '',
+        services: Array.isArray(body.services)
+          ? body.services.filter((s): s is string => typeof s === 'string').slice(0, 20)
+          : [],
+        source: typeof body.source === 'string' ? body.source.trim().slice(0, 64) : 'website',
+        status: 'new',
+        createdAt: new Date().toISOString(),
+      };
+
+      if (getActiveDbProvider() === 'mysql') {
+        await upsertMysqlItem('leads', id, record);
+      }
+
+      const webhookUrl = (process.env.CRM_WEBHOOK_URL || '').trim();
+      if (webhookUrl) {
+        void sendSignedWebhook(
+          webhookUrl,
+          { event: 'lead.created', data: record },
+          process.env.CRM_WEBHOOK_SECRET
+        ).catch(() => undefined);
+      }
+
+      res.status(201).json({ ok: true, id, provider: getActiveDbProvider() });
+    } catch (error) {
+      res.status(500).json({
+        error: error instanceof Error ? error.message : 'Could not submit inquiry.',
+      });
+    }
+  });
+
+  app.post('/api/public/subscribers', publicWriteLimiter, async (req, res) => {
+    try {
+      const body = (req.body && typeof req.body === 'object' ? req.body : {}) as Record<string, unknown>;
+      const email = typeof body.email === 'string' ? body.email.trim().toLowerCase() : '';
+      if (!isValidEmail(email)) {
+        res.status(400).json({ error: 'Please provide a valid email address.' });
+        return;
+      }
+
+      const id = `sub-${crypto.createHash('sha256').update(email).digest('hex').slice(0, 24)}`;
+      const record = {
+        id,
+        email,
+        source: typeof body.source === 'string' ? body.source.trim().slice(0, 64) : 'footer',
+        createdAt: new Date().toISOString(),
+      };
+
+      if (getActiveDbProvider() === 'mysql') {
+        await upsertMysqlItem('subscribers', id, record);
+      }
+
+      res.status(201).json({ ok: true, id, provider: getActiveDbProvider() });
+    } catch (error) {
+      res.status(500).json({
+        error: error instanceof Error ? error.message : 'Could not save subscription.',
+      });
+    }
+  });
+
+  // Production diagnostics (never returns secrets or passwords)
+  app.get('/api/admin/diagnostics', verifyAdminMiddleware, async (_req: AuthenticatedRequest, res) => {
+    const dbStatus = await getMysqlStatus();
+    let uploadsDirReady = false;
+    let fileCount = 0;
+    let totalBytes = 0;
+    try {
+      await fs.promises.mkdir(UPLOADS_DIR, { recursive: true });
+      await fs.promises.access(UPLOADS_DIR, fs.constants.W_OK);
+      uploadsDirReady = true;
+      const entries = await fs.promises.readdir(UPLOADS_DIR, { withFileTypes: true });
+      for (const entry of entries) {
+        if (entry.isFile()) {
+          fileCount += 1;
+          const st = await fs.promises.stat(path.join(UPLOADS_DIR, entry.name)).catch(() => null);
+          if (st) totalBytes += st.size;
+        }
+      }
+    } catch {
+      uploadsDirReady = false;
+    }
+
+    const smtpHost = (process.env.SMTP_HOST || '').trim();
+    const webhookRaw = (process.env.CRM_WEBHOOK_URL || '').trim();
+    let webhookHost: string | undefined;
+    if (webhookRaw) {
+      const check = validateSafeWebhookUrl(webhookRaw);
+      if (check.ok) webhookHost = check.url.host;
+    }
+
+    const distIndex = path.resolve(__dirname, 'dist', 'index.html');
+    res.json({
+      ok: true,
+      nodeVersion: process.version,
+      environment: IS_PROD ? 'production' : 'development',
+      appUrlConfigured: Boolean((process.env.APP_URL || '').trim()),
+      db: dbStatus,
+      media: { uploadsDirReady, fileCount, totalBytes },
+      smtp: {
+        configured: Boolean(smtpHost && process.env.SMTP_USER && process.env.SMTP_PASS),
+        host: smtpHost || undefined,
+        port: smtpHost ? Number(process.env.SMTP_PORT || 465) : undefined,
+        from: (process.env.SMTP_FROM || '').trim() || undefined,
+        notifyEmail: (process.env.NOTIFY_EMAIL || '').trim() || undefined,
+      },
+      webhook: {
+        configured: Boolean(webhookRaw),
+        host: webhookHost,
+        hasSecret: Boolean((process.env.CRM_WEBHOOK_SECRET || '').trim()),
+      },
+      ai: {
+        geminiConfigured: Boolean((process.env.GEMINI_API_KEY || '').trim()),
+        groqConfigured: Boolean((process.env.GROQ_API_KEY || '').trim()),
+        openrouterConfigured: Boolean((process.env.OPENROUTER_API_KEY || '').trim()),
+        ollamaConfigured: Boolean((process.env.OLLAMA_BASE_URL || '').trim()),
+      },
+      build: {
+        distPresent: fs.existsSync(distIndex),
+      },
+      security: {
+        headersActive: true,
+        rateLimitingActive: true,
+        firebaseAuthEnforced: true,
+      },
+    });
+  });
+
+  app.post('/api/admin/webhook/test', verifyAdminMiddleware, async (_req: AuthenticatedRequest, res) => {
+    const webhookUrl = (process.env.CRM_WEBHOOK_URL || '').trim();
+    if (!webhookUrl) {
+      res.status(400).json({
+        ok: false,
+        message: 'CRM_WEBHOOK_URL is not configured in server .env yet.',
+      });
+      return;
+    }
+    const result = await sendSignedWebhook(
+      webhookUrl,
+      { event: 'admin_test_ping', timestamp: new Date().toISOString() },
+      process.env.CRM_WEBHOOK_SECRET
+    );
+    res.status(result.ok ? 200 : 502).json(result);
+  });
+
   app.get('/api/admin/db/status', verifyAdminMiddleware, async (_req: AuthenticatedRequest, res) => {
     try {
       const status = await getMysqlStatus();
@@ -1182,6 +1482,17 @@ async function startServer() {
     }
   });
 
+  app.get('/api/admin/db/tables', verifyAdminMiddleware, async (_req: AuthenticatedRequest, res) => {
+    try {
+      const counts = await getMysqlTableCounts();
+      res.json({ counts });
+    } catch (error) {
+      res.status(500).json({
+        error: error instanceof Error ? error.message : 'Could not fetch table counts.',
+      });
+    }
+  });
+
   app.post('/api/admin/db/init-schema', verifyAdminMiddleware, async (_req: AuthenticatedRequest, res) => {
     try {
       const result = await initMysqlSchema();
@@ -1189,6 +1500,65 @@ async function startServer() {
     } catch (error) {
       res.status(500).json({
         error: error instanceof Error ? error.message : 'Could not initialize MySQL schema.',
+      });
+    }
+  });
+
+  // Full parameterized admin MySQL CRUD API (allowlisted tables only)
+  app.get('/api/admin/data/:collection', verifyAdminMiddleware, async (req: AuthenticatedRequest, res) => {
+    const table = resolveAllowedTable(String(req.params.collection || ''));
+    if (!table) {
+      res.status(400).json({ error: 'Unknown collection name.' });
+      return;
+    }
+    try {
+      const items = await listMysqlCollection(table, 250);
+      res.json({ table, items });
+    } catch (error) {
+      res.status(500).json({
+        error: error instanceof Error ? error.message : 'Could not read table rows.',
+      });
+    }
+  });
+
+  app.put('/api/admin/data/:collection/:id', verifyAdminMiddleware, async (req: AuthenticatedRequest, res) => {
+    const table = resolveAllowedTable(String(req.params.collection || ''));
+    const id = String(req.params.id || '').trim();
+    if (!table || !isValidRecordId(id)) {
+      res.status(400).json({ error: 'Invalid collection or record ID.' });
+      return;
+    }
+    const payload =
+      req.body && typeof req.body === 'object' && !Array.isArray(req.body)
+        ? (req.body as Record<string, unknown>)
+        : null;
+    if (!payload) {
+      res.status(400).json({ error: 'Invalid JSON payload.' });
+      return;
+    }
+    try {
+      await upsertMysqlItem(table, id, payload);
+      res.json({ ok: true, table, id });
+    } catch (error) {
+      res.status(500).json({
+        error: error instanceof Error ? error.message : 'Could not save record.',
+      });
+    }
+  });
+
+  app.delete('/api/admin/data/:collection/:id', verifyAdminMiddleware, async (req: AuthenticatedRequest, res) => {
+    const table = resolveAllowedTable(String(req.params.collection || ''));
+    const id = String(req.params.id || '').trim();
+    if (!table || !isValidRecordId(id)) {
+      res.status(400).json({ error: 'Invalid collection or record ID.' });
+      return;
+    }
+    try {
+      const deleted = await deleteMysqlItem(table, id);
+      res.json({ ok: true, deleted, table, id });
+    } catch (error) {
+      res.status(500).json({
+        error: error instanceof Error ? error.message : 'Could not delete record.',
       });
     }
   });
@@ -1515,6 +1885,28 @@ async function startServer() {
     }
   });
 
+  // Return JSON 404 for unknown /api/* routes instead of SPA index.html
+  app.use('/api', (_req, res) => {
+    res.status(404).json({ error: 'API endpoint not found.' });
+  });
+
+  // Global JSON error handler (prevents leaking stack traces in production)
+  app.use((err: unknown, _req: Request, res: Response, _next: NextFunction) => {
+    const e = err as { type?: string; status?: number; message?: string };
+    if (e.type === 'entity.parse.failed') {
+      res.status(400).json({ error: 'Malformed JSON request body.' });
+      return;
+    }
+    if (e.type === 'entity.too.large') {
+      res.status(413).json({ error: 'Request payload is too large.' });
+      return;
+    }
+    console.error('Unhandled server error:', err);
+    res.status(e.status && e.status >= 400 && e.status < 600 ? e.status : 500).json({
+      error: IS_PROD ? 'Internal server error.' : e.message || 'Internal server error.',
+    });
+  });
+
   if (!IS_PROD) {
     const { createServer: createViteServer } = await import('vite');
     const vite = await createViteServer({
@@ -1524,14 +1916,27 @@ async function startServer() {
     app.use(vite.middlewares);
   } else {
     const distDir = path.resolve(__dirname, 'dist');
-    app.use(express.static(distDir));
+    app.use(
+      express.static(distDir, {
+        maxAge: '1y',
+        immutable: true,
+        setHeaders: (res, filePath) => {
+          if (filePath.endsWith('index.html')) {
+            res.setHeader('Cache-Control', 'no-cache');
+          }
+        },
+      })
+    );
     app.get('*', (_req, res) => {
+      res.setHeader('Cache-Control', 'no-cache');
       res.sendFile(path.join(distDir, 'index.html'));
     });
   }
 
   app.listen(PORT, '0.0.0.0', () => {
-    console.log(`IGDMA full-stack server running on http://0.0.0.0:${PORT}`);
+    console.log(
+      `IGDMA server running on http://0.0.0.0:${PORT} (${IS_PROD ? 'production' : 'dev'}, db=${getActiveDbProvider()})`
+    );
   });
 }
 

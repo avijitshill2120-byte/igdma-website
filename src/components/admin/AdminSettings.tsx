@@ -2,9 +2,10 @@ import { ChangeEvent, FormEvent, useEffect, useState } from 'react';
 import { CheckCircle2, Download, RefreshCw, RotateCcw, Upload } from 'lucide-react';
 import { SiteSettings, useCms } from '../../lib/cmsStore';
 import { AdminAiSettingsPanel } from './AdminAiSettingsPanel';
+import { AdminConnectionsHub } from './AdminConnectionsHub';
 import { AdminCpanelDbCard } from './AdminCpanelDbCard';
 
-type SettingsTab = 'brand' | 'contact' | 'ai' | 'data';
+type SettingsTab = 'brand' | 'contact' | 'connections' | 'ai' | 'data';
 
 interface AdminSettingsProps {
   onNotify: (message: string) => void;
@@ -120,6 +121,7 @@ export function AdminSettings({ onNotify, onNavigateTab }: AdminSettingsProps) {
           [
             { id: 'brand', label: 'Brand & hero' },
             { id: 'contact', label: 'Contact & social' },
+            { id: 'connections', label: 'Connections & cPanel' },
             { id: 'ai', label: 'AI & API keys' },
             { id: 'data', label: 'Backup & diagnostics' },
           ] as const
@@ -141,6 +143,8 @@ export function AdminSettings({ onNotify, onNavigateTab }: AdminSettingsProps) {
 
       {tab === 'ai' ? (
         <AdminAiSettingsPanel onNotify={onNotify} />
+      ) : tab === 'connections' ? (
+        <AdminConnectionsHub onNotify={onNotify} />
       ) : tab !== 'data' ? (
         <form onSubmit={(e) => void handleSave(e)} className="space-y-5">
           {tab === 'brand' && (

@@ -2,7 +2,7 @@ import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import mysql from 'mysql2/promise';
-import type { Pool, PoolConnection } from 'mysql2/promise';
+import type { Pool, PoolConnection, RowDataPacket } from 'mysql2/promise';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -17,8 +17,80 @@ export interface MysqlEnvStatus {
   error?: string;
 }
 
+export const ALLOWED_COLLECTION_MAP = {
+  posts: 'posts',
+  services: 'services',
+  caseStudies: 'case_studies',
+  case_studies: 'case_studies',
+  pages: 'pages',
+  popups: 'popups',
+  leads: 'leads',
+  subscribers: 'subscribers',
+  media: 'media',
+  settings: 'settings',
+  redirects: 'redirects',
+  linkRules: 'link_rules',
+  link_rules: 'link_rules',
+  notFoundLogs: 'not_found_logs',
+  not_found_logs: 'not_found_logs',
+  pageEvents: 'page_events',
+  page_events: 'page_events',
+  activityLogs: 'activity_logs',
+  activity_logs: 'activity_logs',
+  admins: 'admins',
+  aiAgentRuns: 'ai_agent_runs',
+  ai_agent_runs: 'ai_agent_runs',
+  aiVersions: 'ai_versions',
+  ai_versions: 'ai_versions',
+  clients: 'clients',
+  deals: 'deals',
+} as const;
+
+export type MysqlTableName = (typeof ALLOWED_COLLECTION_MAP)[keyof typeof ALLOWED_COLLECTION_MAP];
+
+const ALL_TABLES: MysqlTableName[] = [
+  'posts',
+  'services',
+  'case_studies',
+  'pages',
+  'popups',
+  'leads',
+  'subscribers',
+  'media',
+  'settings',
+  'redirects',
+  'link_rules',
+  'not_found_logs',
+  'page_events',
+  'activity_logs',
+  'admins',
+  'ai_agent_runs',
+  'ai_versions',
+  'clients',
+  'deals',
+];
+
+const SAFE_ID_RE = /^[a-zA-Z0-9_.-]{1,128}$/;
+
 let cachedPool: Pool | null = null;
 let cachedPoolKey = '';
+
+export function getActiveDbProvider(): 'firebase' | 'mysql' {
+  return (process.env.DB_PROVIDER || 'firebase').trim().toLowerCase() === 'mysql'
+    ? 'mysql'
+    : 'firebase';
+}
+
+export function resolveAllowedTable(collectionKey: string): MysqlTableName | null {
+  if (!Object.prototype.hasOwnProperty.call(ALLOWED_COLLECTION_MAP, collectionKey)) {
+    return null;
+  }
+  return ALLOWED_COLLECTION_MAP[collectionKey as keyof typeof ALLOWED_COLLECTION_MAP];
+}
+
+export function isValidRecordId(id: string): boolean {
+  return SAFE_ID_RE.test(id);
+}
 
 function getMysqlConfig() {
   const host = (process.env.DB_HOST || '').trim();
@@ -56,7 +128,7 @@ function getPool(): Pool {
       user: cfg.user,
       password: cfg.password,
       waitForConnections: true,
-      connectionLimit: 5,
+      connectionLimit: 8,
       connectTimeout: 8000,
       charset: 'utf8mb4',
       multipleStatements: false,
@@ -67,10 +139,7 @@ function getPool(): Pool {
 }
 
 export async function getMysqlStatus(): Promise<MysqlEnvStatus> {
-  const activeProvider =
-    (process.env.DB_PROVIDER || 'firebase').trim().toLowerCase() === 'mysql'
-      ? 'mysql'
-      : 'firebase';
+  const activeProvider = getActiveDbProvider();
   const cfg = getMysqlConfig();
 
   if (!cfg.configured) {
@@ -105,10 +174,23 @@ export async function getMysqlStatus(): Promise<MysqlEnvStatus> {
   }
 }
 
+export async function getMysqlTableCounts(): Promise<Record<string, number>> {
+  const pool = getPool();
+  const counts: Record<string, number> = {};
+  for (const table of ALL_TABLES) {
+    try {
+      const [rows] = await pool.query<RowDataPacket[]>(`SELECT COUNT(*) AS cnt FROM \`${table}\``);
+      counts[table] = Number(rows[0]?.cnt ?? 0);
+    } catch {
+      counts[table] = -1;
+    }
+  }
+  return counts;
+}
+
 export async function initMysqlSchema(): Promise<{ tablesEnsured: number }> {
   const schemaPath = path.resolve(__dirname, 'schema.sql');
   const rawSql = await fs.promises.readFile(schemaPath, 'utf-8');
-  // Strip SQL line comments, then execute each CREATE/SET statement individually (multipleStatements stays false).
   const statements = rawSql
     .split('\n')
     .filter((line) => !line.trim().startsWith('--'))
@@ -153,6 +235,229 @@ function asList(val: unknown): Array<Record<string, unknown>> {
   return val.filter((item): item is Record<string, unknown> =>
     Boolean(item && typeof item === 'object' && !Array.isArray(item))
   );
+}
+
+function parseJsonRow(row: RowDataPacket): Record<string, unknown> {
+  try {
+    const parsed = JSON.parse(String(row.payload_json || '{}')) as Record<string, unknown>;
+    if (!parsed.id && row.id) parsed.id = String(row.id);
+    return parsed;
+  } catch {
+    return { id: String(row.id || '') };
+  }
+}
+
+export async function listMysqlCollection(
+  table: MysqlTableName,
+  limitRows = 200
+): Promise<Array<Record<string, unknown>>> {
+  const safeLimit = Math.min(Math.max(1, Math.round(limitRows)), 500);
+  const pool = getPool();
+  const [rows] = await pool.query<RowDataPacket[]>(
+    `SELECT \`id\`, \`payload_json\` FROM \`${table}\` LIMIT ?`,
+    [safeLimit]
+  );
+  return rows.map(parseJsonRow);
+}
+
+export async function upsertMysqlItem(
+  table: MysqlTableName,
+  id: string,
+  payload: Record<string, unknown>
+): Promise<void> {
+  if (!isValidRecordId(id)) {
+    throw new Error('Invalid record ID format.');
+  }
+  const pool = getPool();
+  const json = JSON.stringify({ ...payload, id });
+
+  switch (table) {
+    case 'posts':
+      await pool.execute(
+        `INSERT INTO \`posts\` (\`id\`, \`category\`, \`title\`, \`status\`, \`published_date\`, \`payload_json\`)
+         VALUES (?, ?, ?, ?, ?, ?)
+         ON DUPLICATE KEY UPDATE \`category\`=VALUES(\`category\`), \`title\`=VALUES(\`title\`), \`status\`=VALUES(\`status\`), \`published_date\`=VALUES(\`published_date\`), \`payload_json\`=VALUES(\`payload_json\`)`,
+        [id, asStr(payload, 'category', 64), asStr(payload, 'title', 200), asStr(payload, 'status', 24) || 'published', asStr(payload, 'publishedDate', 40), json]
+      );
+      return;
+    case 'services':
+      await pool.execute(
+        `INSERT INTO \`services\` (\`id\`, \`category\`, \`title\`, \`enabled\`, \`payload_json\`)
+         VALUES (?, ?, ?, ?, ?)
+         ON DUPLICATE KEY UPDATE \`category\`=VALUES(\`category\`), \`title\`=VALUES(\`title\`), \`enabled\`=VALUES(\`enabled\`), \`payload_json\`=VALUES(\`payload_json\`)`,
+        [id, asStr(payload, 'category', 64), asStr(payload, 'title', 160), asBool(payload, 'enabled', 1), json]
+      );
+      return;
+    case 'case_studies':
+      await pool.execute(
+        `INSERT INTO \`case_studies\` (\`id\`, \`category\`, \`client\`, \`featured\`, \`enabled\`, \`payload_json\`)
+         VALUES (?, ?, ?, ?, ?, ?)
+         ON DUPLICATE KEY UPDATE \`category\`=VALUES(\`category\`), \`client\`=VALUES(\`client\`), \`featured\`=VALUES(\`featured\`), \`enabled\`=VALUES(\`enabled\`), \`payload_json\`=VALUES(\`payload_json\`)`,
+        [id, asStr(payload, 'category', 64), asStr(payload, 'client', 160), asBool(payload, 'featured', 0), asBool(payload, 'enabled', 1), json]
+      );
+      return;
+    case 'pages':
+      await pool.execute(
+        `INSERT INTO \`pages\` (\`id\`, \`title\`, \`status\`, \`payload_json\`)
+         VALUES (?, ?, ?, ?)
+         ON DUPLICATE KEY UPDATE \`title\`=VALUES(\`title\`), \`status\`=VALUES(\`status\`), \`payload_json\`=VALUES(\`payload_json\`)`,
+        [id, asStr(payload, 'title', 200), asStr(payload, 'status', 24) || 'draft', json]
+      );
+      return;
+    case 'popups':
+      await pool.execute(
+        `INSERT INTO \`popups\` (\`id\`, \`name\`, \`enabled\`, \`priority\`, \`payload_json\`)
+         VALUES (?, ?, ?, ?, ?)
+         ON DUPLICATE KEY UPDATE \`name\`=VALUES(\`name\`), \`enabled\`=VALUES(\`enabled\`), \`priority\`=VALUES(\`priority\`), \`payload_json\`=VALUES(\`payload_json\`)`,
+        [id, asStr(payload, 'name', 160), asBool(payload, 'enabled', 0), asInt(payload, 'priority', 0), json]
+      );
+      return;
+    case 'leads':
+      await pool.execute(
+        `INSERT INTO \`leads\` (\`id\`, \`email\`, \`name\`, \`status\`, \`source\`, \`payload_json\`)
+         VALUES (?, ?, ?, ?, ?, ?)
+         ON DUPLICATE KEY UPDATE \`email\`=VALUES(\`email\`), \`name\`=VALUES(\`name\`), \`status\`=VALUES(\`status\`), \`source\`=VALUES(\`source\`), \`payload_json\`=VALUES(\`payload_json\`)`,
+        [id, asStr(payload, 'email', 200), asStr(payload, 'name', 160), asStr(payload, 'status', 40) || 'new', asStr(payload, 'source', 64) || 'website', json]
+      );
+      return;
+    case 'subscribers':
+      await pool.execute(
+        `INSERT INTO \`subscribers\` (\`id\`, \`email\`, \`payload_json\`)
+         VALUES (?, ?, ?)
+         ON DUPLICATE KEY UPDATE \`email\`=VALUES(\`email\`), \`payload_json\`=VALUES(\`payload_json\`)`,
+        [id, asStr(payload, 'email', 200), json]
+      );
+      return;
+    case 'media':
+      await pool.execute(
+        `INSERT INTO \`media\` (\`id\`, \`label\`, \`url\`, \`category\`, \`alt_text\`, \`file_name\`, \`payload_json\`)
+         VALUES (?, ?, ?, ?, ?, ?, ?)
+         ON DUPLICATE KEY UPDATE \`label\`=VALUES(\`label\`), \`url\`=VALUES(\`url\`), \`category\`=VALUES(\`category\`), \`alt_text\`=VALUES(\`alt_text\`), \`file_name\`=VALUES(\`file_name\`), \`payload_json\`=VALUES(\`payload_json\`)`,
+        [id, asStr(payload, 'label', 160), asStr(payload, 'url', 2048), asStr(payload, 'category', 64) || 'Uploads', asStr(payload, 'altText', 200), asStr(payload, 'fileName', 160), json]
+      );
+      return;
+    case 'redirects':
+      await pool.execute(
+        `INSERT INTO \`redirects\` (\`id\`, \`from_path\`, \`to_path\`, \`enabled\`, \`payload_json\`)
+         VALUES (?, ?, ?, ?, ?)
+         ON DUPLICATE KEY UPDATE \`from_path\`=VALUES(\`from_path\`), \`to_path\`=VALUES(\`to_path\`), \`enabled\`=VALUES(\`enabled\`), \`payload_json\`=VALUES(\`payload_json\`)`,
+        [id, asStr(payload, 'fromPath', 512), asStr(payload, 'toPath', 1024), asBool(payload, 'enabled', 1), json]
+      );
+      return;
+    case 'link_rules':
+      await pool.execute(
+        `INSERT INTO \`link_rules\` (\`id\`, \`keyword\`, \`enabled\`, \`payload_json\`)
+         VALUES (?, ?, ?, ?)
+         ON DUPLICATE KEY UPDATE \`keyword\`=VALUES(\`keyword\`), \`enabled\`=VALUES(\`enabled\`), \`payload_json\`=VALUES(\`payload_json\`)`,
+        [id, asStr(payload, 'keyword', 200), asBool(payload, 'enabled', 1), json]
+      );
+      return;
+    case 'not_found_logs':
+      await pool.execute(
+        `INSERT INTO \`not_found_logs\` (\`id\`, \`path\`, \`hits\`, \`payload_json\`)
+         VALUES (?, ?, ?, ?)
+         ON DUPLICATE KEY UPDATE \`path\`=VALUES(\`path\`), \`hits\`=VALUES(\`hits\`), \`payload_json\`=VALUES(\`payload_json\`)`,
+        [id, asStr(payload, 'path', 512), asInt(payload, 'hits', 1), json]
+      );
+      return;
+    case 'page_events':
+      await pool.execute(
+        `INSERT INTO \`page_events\` (\`id\`, \`path\`, \`event_type\`, \`payload_json\`)
+         VALUES (?, ?, ?, ?)
+         ON DUPLICATE KEY UPDATE \`path\`=VALUES(\`path\`), \`event_type\`=VALUES(\`event_type\`), \`payload_json\`=VALUES(\`payload_json\`)`,
+        [id, asStr(payload, 'path', 512), asStr(payload, 'eventType', 40) || 'pageview', json]
+      );
+      return;
+    case 'activity_logs':
+      await pool.execute(
+        `INSERT INTO \`activity_logs\` (\`id\`, \`action\`, \`payload_json\`)
+         VALUES (?, ?, ?)
+         ON DUPLICATE KEY UPDATE \`action\`=VALUES(\`action\`), \`payload_json\`=VALUES(\`payload_json\`)`,
+        [id, asStr(payload, 'action', 80), json]
+      );
+      return;
+    case 'admins':
+      await pool.execute(
+        `INSERT INTO \`admins\` (\`id\`, \`email\`, \`ai_role\`, \`payload_json\`)
+         VALUES (?, ?, ?, ?)
+         ON DUPLICATE KEY UPDATE \`email\`=VALUES(\`email\`), \`ai_role\`=VALUES(\`ai_role\`), \`payload_json\`=VALUES(\`payload_json\`)`,
+        [id, asStr(payload, 'email', 200), asStr(payload, 'aiRole', 40) || 'publisher', json]
+      );
+      return;
+    case 'clients':
+      await pool.execute(
+        `INSERT INTO \`clients\` (\`id\`, \`name\`, \`payload_json\`)
+         VALUES (?, ?, ?)
+         ON DUPLICATE KEY UPDATE \`name\`=VALUES(\`name\`), \`payload_json\`=VALUES(\`payload_json\`)`,
+        [id, asStr(payload, 'name', 200), json]
+      );
+      return;
+    case 'deals':
+      await pool.execute(
+        `INSERT INTO \`deals\` (\`id\`, \`title\`, \`stage\`, \`payload_json\`)
+         VALUES (?, ?, ?, ?)
+         ON DUPLICATE KEY UPDATE \`title\`=VALUES(\`title\`), \`stage\`=VALUES(\`stage\`), \`payload_json\`=VALUES(\`payload_json\`)`,
+        [id, asStr(payload, 'title', 200), asStr(payload, 'stage', 64) || 'lead', json]
+      );
+      return;
+    case 'settings':
+    case 'ai_agent_runs':
+    case 'ai_versions':
+      await pool.execute(
+        `INSERT INTO \`${table}\` (\`id\`, \`payload_json\`)
+         VALUES (?, ?)
+         ON DUPLICATE KEY UPDATE \`payload_json\`=VALUES(\`payload_json\`)`,
+        [id, json]
+      );
+      return;
+  }
+}
+
+export async function deleteMysqlItem(table: MysqlTableName, id: string): Promise<boolean> {
+  if (!isValidRecordId(id)) {
+    throw new Error('Invalid record ID format.');
+  }
+  const pool = getPool();
+  const [result] = await pool.execute<mysql.ResultSetHeader>(
+    `DELETE FROM \`${table}\` WHERE \`id\` = ?`,
+    [id]
+  );
+  return result.affectedRows > 0;
+}
+
+export async function getPublicSiteDataFromMysql() {
+  const [posts, services, caseStudies, pages, popups, settingsRows, redirects, linkRules] =
+    await Promise.all([
+      listMysqlCollection('posts', 200),
+      listMysqlCollection('services', 200),
+      listMysqlCollection('case_studies', 200),
+      listMysqlCollection('pages', 200),
+      listMysqlCollection('popups', 100),
+      listMysqlCollection('settings', 20),
+      listMysqlCollection('redirects', 200),
+      listMysqlCollection('link_rules', 200),
+    ]);
+
+  const settingsMap: Record<string, Record<string, unknown>> = {};
+  settingsRows.forEach((doc) => {
+    const id = typeof doc.id === 'string' ? doc.id : '';
+    if (id && id !== 'aiConfig') settingsMap[id] = doc;
+  });
+
+  return {
+    provider: 'mysql' as const,
+    posts: posts.filter((p) => p.status !== 'draft'),
+    services: services.filter((s) => s.enabled !== false),
+    caseStudies: caseStudies.filter((c) => c.enabled !== false),
+    pages: pages.filter((p) => p.status !== 'draft'),
+    popups: popups.filter((p) => p.enabled === true),
+    settings: settingsMap.site ?? null,
+    seo: settingsMap.seo ?? null,
+    integrations: settingsMap.integrations ?? null,
+    pageControl: settingsMap.pages ?? null,
+    redirects: redirects.filter((r) => r.enabled !== false),
+    linkRules: linkRules.filter((r) => r.enabled !== false),
+  };
 }
 
 async function upsertSimpleList(
