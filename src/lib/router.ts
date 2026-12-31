@@ -18,13 +18,17 @@ export type RouteMatch =
   | { page: 'custom-page'; id: string }
   | { page: 'admin' };
 
-function getPathFromHash(): string {
-  const raw = window.location.hash;
-  if (!raw || raw === '#' || raw === '#/') return '/';
-  if (raw.startsWith('#/')) {
-    return raw.slice(1).split('?')[0].replace(/\/+$/, '') || '/';
+function getCurrentPath(): string {
+  // Automatically convert old /#/path URLs to clean /path URLs
+  if (window.location.hash.startsWith('#/')) {
+    const raw = window.location.hash.slice(1);
+    const [rawPath, rawQuery] = raw.split('?');
+    const cleanPath = rawPath.replace(/\/+$/, '') || '/';
+    const targetUrl = rawQuery ? `${cleanPath}?${rawQuery}` : cleanPath;
+    window.history.replaceState(null, '', targetUrl);
+    return cleanPath;
   }
-  return '/';
+  return window.location.pathname.replace(/\/+$/, '') || '/';
 }
 
 export function parseRoute(pathname: string): RouteMatch {
@@ -65,24 +69,29 @@ export function parseRoute(pathname: string): RouteMatch {
 
 export function navigateTo(path: string) {
   const normalized = path.startsWith('/') ? path : `/${path}`;
-  const targetHash = `#${normalized}`;
-  if (window.location.hash !== targetHash) {
-    window.location.hash = targetHash;
+  const [rawPath, rawQuery] = normalized.split('?');
+  const cleanPath = rawPath.replace(/\/+$/, '') || '/';
+  const targetUrl = rawQuery ? `${cleanPath}?${rawQuery}` : cleanPath;
+  const currentUrl = `${window.location.pathname.replace(/\/+$/, '') || '/'}${window.location.search}`;
+
+  if (currentUrl !== targetUrl) {
+    window.history.pushState(null, '', targetUrl);
+    window.dispatchEvent(new PopStateEvent('popstate'));
   } else {
     window.scrollTo({ top: 0, behavior: 'smooth' });
   }
 }
 
 export function useHashRoute() {
-  const [path, setPath] = useState<string>(() => getPathFromHash());
+  const [path, setPath] = useState<string>(() => getCurrentPath());
 
   useEffect(() => {
-    const handleHashChange = () => {
-      setPath(getPathFromHash());
+    const handlePopState = () => {
+      setPath(getCurrentPath());
       window.scrollTo({ top: 0, behavior: 'instant' as ScrollBehavior });
     };
-    window.addEventListener('hashchange', handleHashChange);
-    return () => window.removeEventListener('hashchange', handleHashChange);
+    window.addEventListener('popstate', handlePopState);
+    return () => window.removeEventListener('popstate', handlePopState);
   }, []);
 
   const navigate = useCallback((to: string) => {

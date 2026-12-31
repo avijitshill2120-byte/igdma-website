@@ -105,7 +105,7 @@ export function HomePage({ onNavigate, onSelectCategory }: HomePageProps) {
             ))}
           </div>
 
-          <div className="mt-10 pt-1 border-t border-[#E8EAED] flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+          <div className="mt-10 p-1 border-t border-[#E8EAED] flex flex-col sm:flex-row sm:items-center justify-between gap-4">
             <span className="text-[12px] font-medium text-[#70757A] shrink-0">
               Trusted by marketing & product teams at
             </span>

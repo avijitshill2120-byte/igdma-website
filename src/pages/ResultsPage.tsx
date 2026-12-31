@@ -55,22 +55,24 @@ export function ResultsPage({ onNavigate }: ResultsPageProps) {
             ))}
           </div>
 
-          <div className="mt-12 pt-8 border-t border-[#E8EAED] flex items-center gap-1 p-1 rounded-full bg-[#F1F3F4] w-fit max-w-full overflow-x-auto">
-            {FILTERS.map((item) => {
-              const active = filter === item.id;
-              return (
-                <button
-                  key={item.id}
-                  type="button"
-                  onClick={() => setFilter(item.id)}
-                  className={`px-4 py-2 rounded-full text-[13px] font-medium whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
-                    active ? 'bg-white text-[#202124] shadow-xs' : 'text-[#5F6368] hover:text-[#202124]'
-                  }`}
-                >
-                  {item.label}
-                </button>
-              );
-            })}
+          <div className="mt-12 pt-8 border-t border-[#E8EAED]">
+            <div className="flex items-center gap-1 p-1 rounded-full bg-[#F1F3F4] w-fit max-w-full overflow-x-auto">
+              {FILTERS.map((item) => {
+                const active = filter === item.id;
+                return (
+                  <button
+                    key={item.id}
+                    type="button"
+                    onClick={() => setFilter(item.id)}
+                    className={`px-4 py-2 rounded-full text-[13px] font-medium whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
+                      active ? 'bg-white text-[#202124] shadow-xs' : 'text-[#5F6368] hover:text-[#202124]'
+                    }`}
+                  >
+                    {item.label}
+                  </button>
+                );
+              })}
+            </div>
           </div>
 
           <div className="mt-8 grid grid-cols-1 md:grid-cols-2 gap-6">
