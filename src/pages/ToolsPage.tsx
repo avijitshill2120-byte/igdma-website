@@ -1,17 +1,34 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { ArrowRight, Check, Copy, Globe, Monitor, Smartphone } from 'lucide-react';
 import { READINESS_CHECKLIST_ITEMS } from '../data/npAgencyData';
 import { GrowthEstimator } from '../components/GrowthEstimator';
+import { ToolRouteTab } from '../lib/router';
 
 interface ToolsPageProps {
   onApplyPlan: (services: string[], budgetLabel: string) => void;
   onNavigate: (path: string) => void;
+  routeTool?: ToolRouteTab;
 }
 
-type ToolTab = 'serp' | 'readiness' | 'estimator';
+type ToolTab = ToolRouteTab;
 
-export function ToolsPage({ onApplyPlan, onNavigate }: ToolsPageProps) {
-  const [activeTool, setActiveTool] = useState<ToolTab>('serp');
+const TOOL_PATHS: Record<ToolTab, string> = {
+  serp: '/tools/serp-preview',
+  readiness: '/tools/readiness-check',
+  estimator: '/tools/estimator',
+};
+
+export function ToolsPage({ onApplyPlan, onNavigate, routeTool }: ToolsPageProps) {
+  const [activeTool, setActiveTool] = useState<ToolTab>(routeTool ?? 'serp');
+
+  useEffect(() => {
+    setActiveTool(routeTool ?? 'serp');
+  }, [routeTool]);
+
+  const handleSelectTool = (tool: ToolTab) => {
+    setActiveTool(tool);
+    onNavigate(TOOL_PATHS[tool]);
+  };
 
   // SERP Snippet Previewer state
   const [serpTitle, setSerpTitle] = useState(
@@ -108,7 +125,7 @@ export function ToolsPage({ onApplyPlan, onNavigate }: ToolsPageProps) {
                   role="tab"
                   aria-selected={active}
                   type="button"
-                  onClick={() => setActiveTool(tab.id)}
+                  onClick={() => handleSelectTool(tab.id)}
                   className={`px-5 py-2.5 rounded-full text-[13px] font-medium whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
                     active
                       ? 'bg-white text-[#202124] shadow-xs'
@@ -357,7 +374,7 @@ export function ToolsPage({ onApplyPlan, onNavigate }: ToolsPageProps) {
 
               <button
                 type="button"
-                onClick={() => onNavigate('/contact')}
+                onClick={() => onNavigate('/contact/audit')}
                 className="w-full inline-flex items-center justify-center gap-2 h-12 px-6 rounded-full bg-[#1A73E8] text-white text-[14px] font-medium hover:bg-[#1765CC] transition-colors cursor-pointer"
               >
                 Have our team audit these gaps

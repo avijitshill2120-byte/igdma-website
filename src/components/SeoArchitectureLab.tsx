@@ -16,14 +16,14 @@ export function SeoArchitectureLab() {
       <div className="max-w-[1200px] mx-auto px-6">
         <div className="max-w-2xl">
           <p className="text-[13px] font-medium text-[#1A73E8] mb-3">
-            SEO & AI Search engineering
+            SEO &amp; AI Search Optimization
           </p>
           <h2 className="font-display font-semibold text-[#202124] tracking-[-0.025em] leading-[1.15] text-[clamp(1.85rem,3vw,2.65rem)]">
-            Built for Google Search and AI answers
+            Strengthen visibility across Google Search and AI answer platforms
           </h2>
           <p className="mt-4 text-[16px] leading-[1.65] text-[#5F6368]">
-            Rather than sending generic keyword spreadsheets, our search engineers work directly on
-            your rendering stack, AI citation signals, structured schema, and revenue attribution.
+            Select any area below to see what we evaluate and optimize—covering on-page structure,
+            GEO, AEO, mobile performance, crawl hygiene, and analytics tracking.
           </p>
         </div>
 

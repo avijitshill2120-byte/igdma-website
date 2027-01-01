@@ -272,7 +272,7 @@ export function SeoEditorPanel({
               >
                 <div className="flex items-center gap-2 text-[12px] text-[#202124]">
                   <img
-                    src="/src/assets/images/igdma-icon.png"
+                    src="/igdma-icon.png"
                     alt=""
                     className="w-4 h-4 rounded-sm object-contain"
                   />

@@ -23,7 +23,7 @@ import { ContactPage } from './pages/ContactPage';
 import { BlueprintPage } from './pages/BlueprintPage';
 import { CustomLandingPage } from './pages/CustomLandingPage';
 import { AdminPage } from './pages/AdminPage';
-import { RouteMatch, useHashRoute } from './lib/router';
+import { RouteMatch, useAppRoute } from './lib/router';
 import { CmsProvider, useCms } from './lib/cmsStore';
 import { ServiceCategory } from './data/agencyData';
 import { SeoHeadManager } from './components/SeoHeadManager';
@@ -95,7 +95,7 @@ function AppContent({
   const { pageControl } = useCms();
 
   if (route.page === 'admin') {
-    return <AdminPage onNavigate={navigate} />;
+    return <AdminPage currentPath={path} onNavigate={navigate} />;
   }
 
   const gateKey = resolvePageGateKey(route);
@@ -168,6 +168,7 @@ function AppContent({
             selectedServices={selectedServices}
             onNavigate={navigate}
             onAddServiceToAudit={handleIncludeAndContact}
+            routeCategory={route.category}
             initialCategory={categoryOverride}
             onClearInitialCategory={handleClearCategoryOverride}
           />
@@ -182,7 +183,9 @@ function AppContent({
         {route.page === 'solutions' && (
           <SolutionsPage onApplyPlan={handleApplyPlan} onNavigate={navigate} />
         )}
-        {route.page === 'results' && <ResultsPage onNavigate={navigate} />}
+        {route.page === 'results' && (
+          <ResultsPage onNavigate={navigate} routeCategory={route.category} />
+        )}
         {route.page === 'result-detail' && (
           <CaseStudyDetailPage
             id={route.id}
@@ -191,9 +194,15 @@ function AppContent({
           />
         )}
         {route.page === 'tools' && (
-          <ToolsPage onApplyPlan={handleApplyPlan} onNavigate={navigate} />
+          <ToolsPage
+            onApplyPlan={handleApplyPlan}
+            onNavigate={navigate}
+            routeTool={route.tool}
+          />
         )}
-        {route.page === 'insights' && <InsightsPage onNavigate={navigate} />}
+        {route.page === 'insights' && (
+          <InsightsPage onNavigate={navigate} routeCategory={route.category} />
+        )}
         {route.page === 'insight-detail' && (
           <ArticleDetailPage id={route.id} onNavigate={navigate} />
         )}
@@ -202,6 +211,7 @@ function AppContent({
         {route.page === 'careers' && <CareersPage />}
         {route.page === 'contact' && (
           <ContactPage
+            action={route.action}
             selectedServices={selectedServices}
             onToggleService={handleToggleService}
             selectedBudget={selectedBudget}
@@ -235,7 +245,7 @@ function AppContent({
 }
 
 export default function App() {
-  const { path, route, navigate } = useHashRoute();
+  const { path, route, navigate } = useAppRoute();
   const [selectedServices, setSelectedServices] = useState<string[]>([
     'Technical & Enterprise SEO',
   ]);
@@ -255,7 +265,7 @@ export default function App() {
       setSelectedServices((prev) =>
         prev.includes(serviceTitle) ? prev : [...prev, serviceTitle]
       );
-      navigate('/contact');
+      navigate('/contact/audit');
     },
     [navigate]
   );
@@ -264,7 +274,7 @@ export default function App() {
     (services: string[], budgetLabel: string) => {
       setSelectedServices(services);
       setSelectedBudget(budgetLabel);
-      navigate('/contact');
+      navigate('/contact/audit');
     },
     [navigate]
   );

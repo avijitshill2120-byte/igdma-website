@@ -13,20 +13,41 @@ interface ServicesPageProps {
   selectedServices: string[];
   onNavigate: (path: string) => void;
   onAddServiceToAudit: (title: string) => void;
+  routeCategory?: string;
   initialCategory?: ServiceCategory | null;
   onClearInitialCategory?: () => void;
+}
+
+const VALID_SERVICE_CATEGORIES = new Set<string>(SERVICE_CATEGORIES.map((c) => c.id));
+
+function parseServiceCategory(raw?: string): ServiceCategory | null {
+  if (!raw) return null;
+  const lowered = raw.toLowerCase();
+  return VALID_SERVICE_CATEGORIES.has(lowered) ? (lowered as ServiceCategory) : null;
 }
 
 export function ServicesPage({
   selectedServices,
   onNavigate,
   onAddServiceToAudit,
+  routeCategory,
   initialCategory,
   onClearInitialCategory,
 }: ServicesPageProps) {
   const { activeServices } = useCms();
-  const [activeCategory, setActiveCategory] = useState<ServiceCategory>(initialCategory ?? 'all');
+  const [activeCategory, setActiveCategory] = useState<ServiceCategory>(
+    () => parseServiceCategory(routeCategory) ?? initialCategory ?? 'all'
+  );
   const [query, setQuery] = useState('');
+
+  useEffect(() => {
+    const parsed = parseServiceCategory(routeCategory);
+    if (parsed) {
+      setActiveCategory(parsed);
+    } else if (!initialCategory) {
+      setActiveCategory('all');
+    }
+  }, [routeCategory, initialCategory]);
 
   useEffect(() => {
     if (initialCategory) {
@@ -34,6 +55,11 @@ export function ServicesPage({
       onClearInitialCategory?.();
     }
   }, [initialCategory, onClearInitialCategory]);
+
+  const handleSelectCategory = (category: ServiceCategory) => {
+    setActiveCategory(category);
+    onNavigate(category === 'all' ? '/services' : `/services/category/${encodeURIComponent(category)}`);
+  };
 
   const filteredServices = useMemo(() => {
     const normalized = query.trim().toLowerCase();
@@ -58,14 +84,14 @@ export function ServicesPage({
           <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-8">
             <div className="max-w-2xl">
               <p className="text-[13px] font-medium text-[#1A73E8] mb-3">
-                Services directory · 18 core disciplines + 4 specialties
+                Services
               </p>
               <h1 className="font-display font-semibold text-[#202124] tracking-[-0.03em] leading-[1.08] text-[clamp(2.25rem,4vw,3.4rem)]">
-                Every digital marketing capability, engineered as one system
+                SEO, AI Search Optimization, and digital growth services
               </h1>
               <p className="mt-5 text-[16px] leading-[1.65] text-[#5F6368] max-w-[60ch]">
-                Click any discipline to open its complete service page—including deliverables,
-                execution timeline, tooling stack, adjacent proof, and frequently asked questions.
+                Select any service to review what it addresses, how we approach the work, typical
+                deliverables, tooling, and frequently asked questions.
               </p>
             </div>
 
@@ -101,7 +127,7 @@ export function ServicesPage({
                     role="tab"
                     aria-selected={active}
                     type="button"
-                    onClick={() => setActiveCategory(category.id)}
+                    onClick={() => handleSelectCategory(category.id)}
                     className={`px-4 py-2 rounded-full text-[13px] font-medium whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
                       active
                         ? 'bg-white text-[#202124] shadow-xs'
@@ -127,7 +153,7 @@ export function ServicesPage({
                 type="button"
                 onClick={() => {
                   setQuery('');
-                  setActiveCategory('all');
+                  handleSelectCategory('all');
                 }}
                 className="mt-5 h-10 px-5 rounded-full bg-[#1A73E8] text-white text-[13px] font-medium hover:bg-[#1765CC] cursor-pointer"
               >
@@ -223,11 +249,11 @@ export function ServicesPage({
         <div className="max-w-[1200px] mx-auto px-6">
           <div className="max-w-xl mb-8">
             <h2 className="font-display text-[26px] font-semibold text-[#202124] tracking-[-0.02em]">
-              Specialized add-on channels
+              Extra services you can add
             </h2>
             <p className="mt-2 text-[15px] text-[#5F6368]">
-              Expand any engagement with retail media, mobile app store growth, B2B ABM, or online
-              reputation protection.
+              Need marketplace ads, app store help, outreach, or review cleanup? Add any of these
+              to your request.
             </p>
           </div>
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-5">
@@ -274,12 +300,12 @@ export function ServicesPage({
       </section>
 
       <CtaBanner
-        title="Not sure which services to prioritize first?"
-        description="Use our interactive 12-month growth planner or request a diagnostic review tailored to your current stack and competitors."
-        primaryLabel="Compare Pricing & Estimator"
+        title="Not sure where to start?"
+        description="Send us your website link and tell us what you want to fix. We will suggest a short, practical first step."
+        primaryLabel="See pricing"
         onPrimary={() => onNavigate('/pricing')}
-        secondaryLabel="Request Free Audit"
-        onSecondary={() => onNavigate('/contact')}
+        secondaryLabel="Request a free audit"
+        onSecondary={() => onNavigate('/contact/audit')}
       />
     </>
   );

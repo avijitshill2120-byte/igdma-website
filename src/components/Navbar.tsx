@@ -154,7 +154,7 @@ export function Navbar({ currentPath, onNavigate, onSelectCategory }: NavbarProp
 
   const goCategory = (category: ServiceCategory) => {
     onSelectCategory?.(category);
-    go('/services');
+    go(category === 'all' ? '/services' : `/services/category/${encodeURIComponent(category)}`);
   };
 
   const closeMenus = () => {
@@ -205,7 +205,7 @@ export function Navbar({ currentPath, onNavigate, onSelectCategory }: NavbarProp
 
       <div className="max-w-[1200px] mx-auto h-16 px-6 flex items-center justify-between gap-6">
         <a
-          href="#/"
+          href="/"
           onClick={(e) => {
             e.preventDefault();
             go('/');
@@ -214,7 +214,7 @@ export function Navbar({ currentPath, onNavigate, onSelectCategory }: NavbarProp
           className="inline-flex items-center gap-2.5 whitespace-nowrap shrink-0 hover:opacity-85 transition-opacity"
         >
           <img
-            src="/src/assets/images/igdma-logo.png"
+            src="/igdma-logo.png"
             alt="IGDMA logo"
             className="h-8 w-auto object-contain"
           />
@@ -333,7 +333,7 @@ export function Navbar({ currentPath, onNavigate, onSelectCategory }: NavbarProp
             return (
               <a
                 key={pageItem.id}
-                href={`#${pageItem.path}`}
+                href={pageItem.path}
                 aria-current={isActive(pageItem.path) ? 'page' : undefined}
                 onClick={(e) => {
                   e.preventDefault();
@@ -356,7 +356,7 @@ export function Navbar({ currentPath, onNavigate, onSelectCategory }: NavbarProp
             return (
               <a
                 key={customPage.id}
-                href={`#${customPath}`}
+                href={customPath}
                 aria-current={isActive(customPath) || currentPath === `/${customPage.id}` ? 'page' : undefined}
                 onClick={(e) => {
                   e.preventDefault();
@@ -543,7 +543,7 @@ export function Navbar({ currentPath, onNavigate, onSelectCategory }: NavbarProp
               </button>
               <button
                 type="button"
-                onClick={() => go('/contact')}
+                onClick={() => go('/contact/audit')}
                 className="inline-flex items-center gap-1.5 text-[13px] font-medium text-[#1A73E8] hover:text-[#174EA6] cursor-pointer"
               >
                 Request a Free Multi-Channel Audit

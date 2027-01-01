@@ -1,6 +1,6 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { ArrowUpRight } from 'lucide-react';
-import { CaseStudyCategory, HERO_METRICS, TESTIMONIALS } from '../data/agencyData';
+import { CaseStudyCategory, HERO_METRICS } from '../data/agencyData';
 import { useCms } from '../lib/cmsStore';
 import { ImageWithFallback } from '../components/ImageWithFallback';
 import { IndustriesSection } from '../components/IndustriesSection';
@@ -8,6 +8,7 @@ import { CtaBanner } from '../components/CtaBanner';
 
 interface ResultsPageProps {
   onNavigate: (path: string) => void;
+  routeCategory?: string;
 }
 
 const FILTERS: { id: CaseStudyCategory; label: string }[] = [
@@ -18,9 +19,27 @@ const FILTERS: { id: CaseStudyCategory; label: string }[] = [
   { id: 'paid', label: 'Paid & Email' },
 ];
 
-export function ResultsPage({ onNavigate }: ResultsPageProps) {
+const VALID_RESULT_CATEGORIES = new Set<string>(FILTERS.map((f) => f.id));
+
+function parseResultCategory(raw?: string): CaseStudyCategory {
+  if (!raw) return 'all';
+  const lowered = raw.toLowerCase();
+  return VALID_RESULT_CATEGORIES.has(lowered) ? (lowered as CaseStudyCategory) : 'all';
+}
+
+export function ResultsPage({ onNavigate, routeCategory }: ResultsPageProps) {
   const { activeCaseStudies } = useCms();
-  const [filter, setFilter] = useState<CaseStudyCategory>('all');
+  const [filter, setFilter] = useState<CaseStudyCategory>(() => parseResultCategory(routeCategory));
+
+  useEffect(() => {
+    setFilter(parseResultCategory(routeCategory));
+  }, [routeCategory]);
+
+  const handleSelectFilter = (category: CaseStudyCategory) => {
+    setFilter(category);
+    onNavigate(category === 'all' ? '/results' : `/results/category/${encodeURIComponent(category)}`);
+  };
+
   const visible =
     filter === 'all'
       ? activeCaseStudies
@@ -32,14 +51,15 @@ export function ResultsPage({ onNavigate }: ResultsPageProps) {
         <div className="max-w-[1200px] mx-auto px-6">
           <div className="max-w-2xl">
             <p className="text-[13px] font-medium text-[#1A73E8] mb-3">
-              Case studies & verified client evidence
+              Illustrative Examples
             </p>
             <h1 className="font-display font-semibold text-[#202124] tracking-[-0.03em] leading-[1.08] text-[clamp(2.25rem,4vw,3.4rem)]">
-              Proof measured in revenue, not vanity metrics
+              Illustrative SEO and digital growth breakdowns
             </h1>
             <p className="mt-5 text-[16px] leading-[1.65] text-[#5F6368] max-w-[60ch]">
-              Every client story below is reconciled directly against GA4, backend order logs, or
-              CRM opportunity data. Click any case study for the full strategy breakdown.
+              These sample breakdowns illustrate how we diagnose technical, content, and
+              acquisition challenges. Replace them with verified, client-approved case studies in
+              Admin as permissions are confirmed.
             </p>
           </div>
 
@@ -63,7 +83,7 @@ export function ResultsPage({ onNavigate }: ResultsPageProps) {
                   <button
                     key={item.id}
                     type="button"
-                    onClick={() => setFilter(item.id)}
+                    onClick={() => handleSelectFilter(item.id)}
                     className={`px-4 py-2 rounded-full text-[13px] font-medium whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
                       active ? 'bg-white text-[#202124] shadow-xs' : 'text-[#5F6368] hover:text-[#202124]'
                     }`}
@@ -134,17 +154,11 @@ export function ResultsPage({ onNavigate }: ResultsPageProps) {
             ))}
           </div>
 
-          <div className="mt-14 pt-12 border-t border-[#E8EAED] grid grid-cols-1 md:grid-cols-3 gap-10">
-            {TESTIMONIALS.map((item) => (
-              <blockquote key={item.author} className="flex flex-col justify-between">
-                <p className="text-[16px] leading-[1.65] text-[#202124]">“{item.quote}”</p>
-                <footer className="mt-5 text-[13px] text-[#5F6368]">
-                  <strong className="font-semibold text-[#202124]">{item.author}</strong> ·{' '}
-                  {item.role}
-                  <span className="block mt-0.5 text-[#70757A]">{item.company}</span>
-                </footer>
-              </blockquote>
-            ))}
+          <div className="mt-14 pt-10 border-t border-[#E8EAED]">
+            <p className="text-[14px] text-[#5F6368] max-w-2xl">
+              Want to speak with us about similar work for your business? Request a quick review
+              and we will share realistic examples and next steps directly.
+            </p>
           </div>
         </div>
       </section>
@@ -152,10 +166,10 @@ export function ResultsPage({ onNavigate }: ResultsPageProps) {
       <IndustriesSection />
 
       <CtaBanner
-        title="Want a roadmap modeled on your category benchmarks?"
-        description="Tell us your domain and goals and we’ll benchmark your organic, AI search, and paid visibility against your top 3 competitors."
-        primaryLabel="Request Free Audit"
-        onPrimary={() => onNavigate('/contact')}
+        title="Want a quick look at your site?"
+        description="Send us your domain and we will check the main things holding back your search visibility and leads."
+        primaryLabel="Request a free audit"
+        onPrimary={() => onNavigate('/contact/audit')}
       />
     </>
   );

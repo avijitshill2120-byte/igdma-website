@@ -53,23 +53,9 @@ import { AdminSeoAudit } from '../components/admin/AdminSeoAudit';
 import { AdminPages } from '../components/admin/AdminPages';
 import { AdminPopups } from '../components/admin/AdminPopups';
 import { AdminAiWorkspace } from '../components/admin/AdminAiWorkspace';
+import { AdminRouteTab, adminPathForTab, parseAdminPath } from '../lib/router';
 
-type AdminTab =
-  | 'dashboard'
-  | 'ai'
-  | 'analytics'
-  | 'posts'
-  | 'services'
-  | 'caseStudies'
-  | 'pages'
-  | 'popups'
-  | 'leads'
-  | 'media'
-  | 'seo'
-  | 'integrations'
-  | 'activity'
-  | 'team'
-  | 'settings';
+type AdminTab = AdminRouteTab;
 
 const TAB_LABELS: Record<AdminTab, string> = {
   dashboard: 'Overview',
@@ -98,10 +84,11 @@ const PIPELINE_STAGES: { status: LeadStatus; color: string }[] = [
 ];
 
 interface AdminPageProps {
+  currentPath: string;
   onNavigate: (path: string) => void;
 }
 
-export function AdminPage({ onNavigate }: AdminPageProps) {
+export function AdminPage({ currentPath, onNavigate }: AdminPageProps) {
   const {
     posts,
     services,
@@ -138,7 +125,12 @@ export function AdminPage({ onNavigate }: AdminPageProps) {
     seedDefaultsToFirestore,
   } = useCms();
 
-  const [activeTab, setActiveTab] = useState<AdminTab>('dashboard');
+  const parsedAdminRoute = useMemo(() => parseAdminPath(currentPath), [currentPath]);
+  const activeTab = parsedAdminRoute.tab;
+  const setActiveTab = (tab: AdminTab) => {
+    onNavigate(adminPathForTab(tab));
+  };
+
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [createPostTrigger, setCreatePostTrigger] = useState(false);
@@ -152,6 +144,21 @@ export function AdminPage({ onNavigate }: AdminPageProps) {
   const [createPopupTrigger, setCreatePopupTrigger] = useState(false);
   const [editPopupId, setEditPopupId] = useState<string | null>(null);
   const [openLeadId, setOpenLeadId] = useState<string | null>(null);
+
+  useEffect(() => {
+    const { tab, action, id } = parsedAdminRoute;
+    setCreatePostTrigger(tab === 'posts' && action === 'new');
+    setEditPostId(tab === 'posts' && (action === 'edit' || action === 'view') ? id : null);
+    setCreateServiceTrigger(tab === 'services' && action === 'new');
+    setEditServiceId(tab === 'services' && (action === 'edit' || action === 'view') ? id : null);
+    setCreateCaseStudyTrigger(tab === 'caseStudies' && action === 'new');
+    setEditCaseStudyId(tab === 'caseStudies' && (action === 'edit' || action === 'view') ? id : null);
+    setCreateCustomPageTrigger(tab === 'pages' && action === 'new');
+    setEditCustomPageId(tab === 'pages' && (action === 'edit' || action === 'view') ? id : null);
+    setCreatePopupTrigger(tab === 'popups' && action === 'new');
+    setEditPopupId(tab === 'popups' && (action === 'edit' || action === 'view') ? id : null);
+    setOpenLeadId(tab === 'leads' && (action === 'view' || action === 'edit') ? id : null);
+  }, [parsedAdminRoute]);
   const [toast, setToast] = useState<string | null>(null);
   const [signingIn, setSigningIn] = useState(false);
   const [seeding, setSeeding] = useState(false);
@@ -194,7 +201,7 @@ export function AdminPage({ onNavigate }: AdminPageProps) {
       }
       if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'j') {
         event.preventDefault();
-        setActiveTab('ai');
+        onNavigate('/admin/ai');
         setMobileMenuOpen(false);
         return;
       }
@@ -237,10 +244,7 @@ export function AdminPage({ onNavigate }: AdminPageProps) {
           kind: 'Post',
           title: p.title,
           sub: `${p.category} · ${p.status}`,
-          onSelect: () => {
-            setEditPostId(p.id);
-            setActiveTab('posts');
-          },
+          onSelect: () => onNavigate(`/admin/posts/edit/${encodeURIComponent(p.id)}`),
         });
       }
     });
@@ -252,10 +256,7 @@ export function AdminPage({ onNavigate }: AdminPageProps) {
           kind: 'Service',
           title: s.title,
           sub: `${s.categoryLabel} · ${s.enabled ? 'Active' : 'Hidden'}`,
-          onSelect: () => {
-            setEditServiceId(s.id);
-            setActiveTab('services');
-          },
+          onSelect: () => onNavigate(`/admin/services/edit/${encodeURIComponent(s.id)}`),
         });
       }
     });
@@ -267,10 +268,7 @@ export function AdminPage({ onNavigate }: AdminPageProps) {
           kind: 'Case Study',
           title: c.client,
           sub: `${c.metricPrimary} · ${c.industry}`,
-          onSelect: () => {
-            setEditCaseStudyId(c.id);
-            setActiveTab('caseStudies');
-          },
+          onSelect: () => onNavigate(`/admin/case-studies/edit/${encodeURIComponent(c.id)}`),
         });
       }
     });
@@ -282,10 +280,7 @@ export function AdminPage({ onNavigate }: AdminPageProps) {
           kind: 'Lead',
           title: l.name,
           sub: `${l.email} · ${l.status}`,
-          onSelect: () => {
-            setOpenLeadId(l.id);
-            setActiveTab('leads');
-          },
+          onSelect: () => onNavigate(`/admin/leads/${encodeURIComponent(l.id)}`),
         });
       }
     });
@@ -297,10 +292,7 @@ export function AdminPage({ onNavigate }: AdminPageProps) {
           kind: 'Page',
           title: cp.title,
           sub: `/p/${cp.id} · ${cp.status}`,
-          onSelect: () => {
-            setEditCustomPageId(cp.id);
-            setActiveTab('pages');
-          },
+          onSelect: () => onNavigate(`/admin/pages/edit/${encodeURIComponent(cp.id)}`),
         });
       }
     });
@@ -312,10 +304,7 @@ export function AdminPage({ onNavigate }: AdminPageProps) {
           kind: 'Popup',
           title: pop.name,
           sub: `${pop.layout.replace('_', ' ')} · ${pop.enabled ? 'Active' : 'Paused'}`,
-          onSelect: () => {
-            setEditPopupId(pop.id);
-            setActiveTab('popups');
-          },
+          onSelect: () => onNavigate(`/admin/popups/edit/${encodeURIComponent(pop.id)}`),
         });
       }
     });
@@ -327,13 +316,13 @@ export function AdminPage({ onNavigate }: AdminPageProps) {
           kind: 'Media',
           title: m.label,
           sub: m.category,
-          onSelect: () => setActiveTab('media'),
+          onSelect: () => onNavigate('/admin/media'),
         });
       }
     });
 
     return items.slice(0, 8);
-  }, [globalQuery, posts, services, caseStudies, customPages, popups, leads, media]);
+  }, [globalQuery, posts, services, caseStudies, customPages, popups, leads, media, onNavigate]);
 
   const commandActions = useMemo(() => {
     const baseActions: { id: string; group: string; title: string; subtitle: string; run: () => void }[] = [
@@ -342,62 +331,42 @@ export function AdminPage({ onNavigate }: AdminPageProps) {
         group: 'AI Copilot',
         title: 'Open AI Copilot & Release Control (⌘J)',
         subtitle: 'Create pages, edit posts, manage API keys, roles & release versions',
-        run: () => setActiveTab('ai'),
+        run: () => onNavigate('/admin/ai'),
       },
       {
         id: 'act-new-post',
         group: 'Quick create',
         title: 'Create new blog post',
         subtitle: 'Open editorial & RankMath Pro+ SEO workspace',
-        run: () => {
-          setEditPostId(null);
-          setCreatePostTrigger(true);
-          setActiveTab('posts');
-        },
+        run: () => onNavigate('/admin/posts/new'),
       },
       {
         id: 'act-new-service',
         group: 'Quick create',
         title: 'Create new service page',
         subtitle: 'Add a service offering to directory & mega menu',
-        run: () => {
-          setEditServiceId(null);
-          setCreateServiceTrigger(true);
-          setActiveTab('services');
-        },
+        run: () => onNavigate('/admin/services/new'),
       },
       {
         id: 'act-new-case',
         group: 'Quick create',
         title: 'Create new case study',
         subtitle: 'Publish verified client ROI to Homepage & Results',
-        run: () => {
-          setEditCaseStudyId(null);
-          setCreateCaseStudyTrigger(true);
-          setActiveTab('caseStudies');
-        },
+        run: () => onNavigate('/admin/case-studies/new'),
       },
       {
         id: 'act-new-page',
         group: 'Quick create',
         title: 'Create custom landing page',
         subtitle: 'Build a standalone /p/slug page with CTA & sections',
-        run: () => {
-          setEditCustomPageId(null);
-          setCreateCustomPageTrigger(true);
-          setActiveTab('pages');
-        },
+        run: () => onNavigate('/admin/pages/new'),
       },
       {
         id: 'act-new-popup',
         group: 'Quick create',
         title: 'Create popup campaign',
         subtitle: 'Launch modal, slide-in, or top bar in Popup Studio',
-        run: () => {
-          setEditPopupId(null);
-          setCreatePopupTrigger(true);
-          setActiveTab('popups');
-        },
+        run: () => onNavigate('/admin/popups/new'),
       },
       {
         id: 'act-sync',
@@ -431,7 +400,7 @@ export function AdminPage({ onNavigate }: AdminPageProps) {
         group: 'Navigate',
         title: `Go to ${TAB_LABELS[tab]}`,
         subtitle: 'Switch console workspace view',
-        run: () => setActiveTab(tab),
+        run: () => onNavigate(adminPathForTab(tab)),
       })),
     ];
 
@@ -444,50 +413,35 @@ export function AdminPage({ onNavigate }: AdminPageProps) {
         group: 'Posts',
         title: p.title,
         subtitle: `${p.category} · ${p.status}`,
-        run: () => {
-          setEditPostId(p.id);
-          setActiveTab('posts');
-        },
+        run: () => onNavigate(`/admin/posts/edit/${encodeURIComponent(p.id)}`),
       })),
       ...services.map((s) => ({
         id: `rec-s-${s.id}`,
         group: 'Services',
         title: s.title,
         subtitle: s.categoryLabel,
-        run: () => {
-          setEditServiceId(s.id);
-          setActiveTab('services');
-        },
+        run: () => onNavigate(`/admin/services/edit/${encodeURIComponent(s.id)}`),
       })),
       ...caseStudies.map((c) => ({
         id: `rec-c-${c.id}`,
         group: 'Case Studies',
         title: c.client,
         subtitle: `${c.metricPrimary} · ${c.industry}`,
-        run: () => {
-          setEditCaseStudyId(c.id);
-          setActiveTab('caseStudies');
-        },
+        run: () => onNavigate(`/admin/case-studies/edit/${encodeURIComponent(c.id)}`),
       })),
       ...customPages.map((cp) => ({
         id: `rec-cp-${cp.id}`,
         group: 'Pages',
         title: cp.title,
         subtitle: `/p/${cp.id} · ${cp.status}`,
-        run: () => {
-          setEditCustomPageId(cp.id);
-          setActiveTab('pages');
-        },
+        run: () => onNavigate(`/admin/pages/edit/${encodeURIComponent(cp.id)}`),
       })),
       ...popups.map((pop) => ({
         id: `rec-pop-${pop.id}`,
         group: 'Popups',
         title: pop.name,
         subtitle: `${pop.layout} · ${pop.enabled ? 'Active' : 'Paused'}`,
-        run: () => {
-          setEditPopupId(pop.id);
-          setActiveTab('popups');
-        },
+        run: () => onNavigate(`/admin/popups/edit/${encodeURIComponent(pop.id)}`),
       })),
     ];
 
@@ -630,12 +584,7 @@ export function AdminPage({ onNavigate }: AdminPageProps) {
   };
 
   const selectTab = (tab: AdminTab) => {
-    setActiveTab(tab);
-    setCreatePostTrigger(false);
-    setCreateServiceTrigger(false);
-    setCreateCaseStudyTrigger(false);
-    setCreateCustomPageTrigger(false);
-    setCreatePopupTrigger(false);
+    onNavigate(adminPathForTab(tab));
     setMobileMenuOpen(false);
     setCreateMenuOpen(false);
     setProfileMenuOpen(false);
@@ -647,15 +596,19 @@ export function AdminPage({ onNavigate }: AdminPageProps) {
       return;
     }
     if (target.adminTab) {
-      selectTab(target.adminTab);
+      const basePath = adminPathForTab(target.adminTab);
       if (target.entityId) {
-        if (target.adminTab === 'posts') setEditPostId(target.entityId);
-        else if (target.adminTab === 'services') setEditServiceId(target.entityId);
-        else if (target.adminTab === 'caseStudies') setEditCaseStudyId(target.entityId);
-        else if (target.adminTab === 'pages') setEditCustomPageId(target.entityId);
-        else if (target.adminTab === 'popups') setEditPopupId(target.entityId);
-        else if (target.adminTab === 'leads') setOpenLeadId(target.entityId);
+        if (target.adminTab === 'leads') {
+          onNavigate(`/admin/leads/${encodeURIComponent(target.entityId)}`);
+        } else {
+          onNavigate(`${basePath}/edit/${encodeURIComponent(target.entityId)}`);
+        }
+      } else {
+        onNavigate(basePath);
       }
+      setMobileMenuOpen(false);
+      setCreateMenuOpen(false);
+      setProfileMenuOpen(false);
     }
   };
 
@@ -678,7 +631,7 @@ export function AdminPage({ onNavigate }: AdminPageProps) {
         <div className="w-full max-w-[430px] bg-white border border-[#DADCE0] rounded-2xl p-8 space-y-6">
           <div className="text-center space-y-2.5">
             <img
-              src="/src/assets/images/igdma-logo.png"
+              src="/igdma-logo.png"
               alt="IGDMA"
               className="h-9 mx-auto object-contain"
             />
@@ -1173,7 +1126,7 @@ export function AdminPage({ onNavigate }: AdminPageProps) {
             className="inline-flex items-center gap-2.5 cursor-pointer whitespace-nowrap"
           >
             <img
-              src="/src/assets/images/igdma-logo.png"
+              src="/igdma-logo.png"
               alt="IGDMA"
               className="h-6 object-contain"
             />
@@ -1295,9 +1248,7 @@ export function AdminPage({ onNavigate }: AdminPageProps) {
                 <button
                   type="button"
                   onClick={() => {
-                    setEditPostId(null);
-                    setCreatePostTrigger(true);
-                    setActiveTab('posts');
+                    onNavigate('/admin/posts/new');
                     setCreateMenuOpen(false);
                   }}
                   className="w-full px-4 py-2 text-left flex items-center gap-2.5 text-[#202124] hover:bg-[#F1F3F4] cursor-pointer"
@@ -1308,9 +1259,7 @@ export function AdminPage({ onNavigate }: AdminPageProps) {
                 <button
                   type="button"
                   onClick={() => {
-                    setEditServiceId(null);
-                    setCreateServiceTrigger(true);
-                    setActiveTab('services');
+                    onNavigate('/admin/services/new');
                     setCreateMenuOpen(false);
                   }}
                   className="w-full px-4 py-2 text-left flex items-center gap-2.5 text-[#202124] hover:bg-[#F1F3F4] cursor-pointer"
@@ -1321,9 +1270,7 @@ export function AdminPage({ onNavigate }: AdminPageProps) {
                 <button
                   type="button"
                   onClick={() => {
-                    setEditCaseStudyId(null);
-                    setCreateCaseStudyTrigger(true);
-                    setActiveTab('caseStudies');
+                    onNavigate('/admin/case-studies/new');
                     setCreateMenuOpen(false);
                   }}
                   className="w-full px-4 py-2 text-left flex items-center gap-2.5 text-[#202124] hover:bg-[#F1F3F4] cursor-pointer"
@@ -1334,9 +1281,7 @@ export function AdminPage({ onNavigate }: AdminPageProps) {
                 <button
                   type="button"
                   onClick={() => {
-                    setEditCustomPageId(null);
-                    setCreateCustomPageTrigger(true);
-                    setActiveTab('pages');
+                    onNavigate('/admin/pages/new');
                     setCreateMenuOpen(false);
                   }}
                   className="w-full px-4 py-2 text-left flex items-center gap-2.5 text-[#202124] hover:bg-[#F1F3F4] cursor-pointer"
@@ -1347,9 +1292,7 @@ export function AdminPage({ onNavigate }: AdminPageProps) {
                 <button
                   type="button"
                   onClick={() => {
-                    setEditPopupId(null);
-                    setCreatePopupTrigger(true);
-                    setActiveTab('popups');
+                    onNavigate('/admin/popups/new');
                     setCreateMenuOpen(false);
                   }}
                   className="w-full px-4 py-2 text-left flex items-center gap-2.5 text-[#202124] hover:bg-[#F1F3F4] cursor-pointer"
@@ -1360,8 +1303,7 @@ export function AdminPage({ onNavigate }: AdminPageProps) {
                 <button
                   type="button"
                   onClick={() => {
-                    setOpenLeadId(null);
-                    setActiveTab('leads');
+                    onNavigate('/admin/leads');
                     setCreateMenuOpen(false);
                   }}
                   className="w-full px-4 py-2 text-left flex items-center gap-2.5 text-[#202124] hover:bg-[#F1F3F4] cursor-pointer"
@@ -1372,7 +1314,7 @@ export function AdminPage({ onNavigate }: AdminPageProps) {
                 <button
                   type="button"
                   onClick={() => {
-                    setActiveTab('media');
+                    onNavigate('/admin/media');
                     setCreateMenuOpen(false);
                   }}
                   className="w-full px-4 py-2 text-left flex items-center gap-2.5 text-[#202124] hover:bg-[#F1F3F4] cursor-pointer"
@@ -1552,7 +1494,7 @@ export function AdminPage({ onNavigate }: AdminPageProps) {
             >
               <div className="px-4 pb-4 mb-2 border-b border-[#E8EAED] flex items-center justify-between">
                 <img
-                  src="/src/assets/images/igdma-logo.png"
+                  src="/igdma-logo.png"
                   alt="IGDMA"
                   className="h-6 object-contain"
                 />
@@ -1678,11 +1620,7 @@ export function AdminPage({ onNavigate }: AdminPageProps) {
                 </div>
                 <button
                   type="button"
-                  onClick={() => {
-                    setEditPostId(null);
-                    setCreatePostTrigger(true);
-                    setActiveTab('posts');
-                  }}
+                  onClick={() => onNavigate('/admin/posts/new')}
                   className="inline-flex items-center gap-1.5 h-10 px-5 rounded-full bg-[#1A73E8] text-white text-[13.5px] font-medium hover:bg-[#1765CC] cursor-pointer whitespace-nowrap"
                 >
                   <Plus className="w-4 h-4" />
@@ -1882,10 +1820,7 @@ export function AdminPage({ onNavigate }: AdminPageProps) {
                         <div className="min-w-0">
                           <button
                             type="button"
-                            onClick={() => {
-                              setEditPostId(post.id);
-                              setActiveTab('posts');
-                            }}
+                            onClick={() => onNavigate(`/admin/posts/edit/${encodeURIComponent(post.id)}`)}
                             className="text-[13.5px] font-medium text-[#202124] hover:text-[#1A73E8] truncate block text-left cursor-pointer"
                           >
                             {post.title}
@@ -1947,10 +1882,7 @@ export function AdminPage({ onNavigate }: AdminPageProps) {
                           <button
                             key={lead.id}
                             type="button"
-                            onClick={() => {
-                              setOpenLeadId(lead.id);
-                              setActiveTab('leads');
-                            }}
+                            onClick={() => onNavigate(`/admin/leads/${encodeURIComponent(lead.id)}`)}
                             className="w-full py-3 text-left flex items-center justify-between gap-3 hover:bg-[#F8F9FA] cursor-pointer"
                           >
                             <div className="min-w-0">
@@ -2117,14 +2049,8 @@ export function AdminPage({ onNavigate }: AdminPageProps) {
 
           {activeTab === 'seo' && (
             <AdminSeoAudit
-              onOpenPostEditor={(postId) => {
-                setEditPostId(postId);
-                setActiveTab('posts');
-              }}
-              onOpenServiceEditor={(serviceId) => {
-                setEditServiceId(serviceId);
-                setActiveTab('services');
-              }}
+              onOpenPostEditor={(postId) => onNavigate(`/admin/posts/edit/${encodeURIComponent(postId)}`)}
+              onOpenServiceEditor={(serviceId) => onNavigate(`/admin/services/edit/${encodeURIComponent(serviceId)}`)}
               onOpenSettings={() => selectTab('settings')}
               onNotify={notify}
             />

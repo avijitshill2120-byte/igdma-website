@@ -14,14 +14,15 @@ export function PricingPage({ onApplyPlan }: PricingPageProps) {
         <div className="max-w-[1200px] mx-auto px-6">
           <div className="max-w-2xl">
             <p className="text-[13px] font-medium text-[#1A73E8] mb-3">
-              Transparent engagement models
+              Engagement Models
             </p>
             <h1 className="font-display font-semibold text-[#202124] tracking-[-0.03em] leading-[1.08] text-[clamp(2.25rem,4vw,3.4rem)]">
-              Flexible pricing aligned to pipeline growth
+              Clear pricing aligned to your scope and priorities
             </h1>
             <p className="mt-5 text-[16px] leading-[1.65] text-[#5F6368] max-w-[60ch]">
-              Start with a fixed-scope diagnostic sprint, or embed a dedicated multi-channel team
-              across SEO, AI search, paid media, content, email, and CRO.
+              Choose a fixed-scope project starting from $50, a $400/month plan with 50 dedicated
+              hours across SEO and growth priorities, or flexible hourly support starting from
+              $10/hour.
             </p>
           </div>
 

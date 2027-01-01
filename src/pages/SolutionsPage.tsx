@@ -16,15 +16,15 @@ export function SolutionsPage({ onApplyPlan, onNavigate }: SolutionsPageProps) {
         <div className="max-w-[1200px] mx-auto px-6">
           <div className="max-w-3xl">
             <p className="text-[13px] font-medium text-[#1A73E8] mb-3">
-              Solutions by business stage
+              Who We Help
             </p>
             <h1 className="font-display font-semibold text-[#202124] tracking-[-0.03em] leading-[1.08] text-[clamp(2.25rem,4vw,3.4rem)]">
-              Built to fit your team size, markets, and growth stage
+              Structured around your business model and search priorities
             </h1>
             <p className="mt-5 text-[17px] leading-[1.65] text-[#5F6368] max-w-[62ch]">
-              An international enterprise managing millions of URLs needs a different operating
-              model than a fast-moving SMB or multi-location clinic group. Choose the program
-              structured around your goals.
+              An e-commerce catalog, a growing service business, a local provider, and an
+              established brand each face different search challenges. Choose the model aligned
+              to your current goals.
             </p>
           </div>
 
@@ -84,9 +84,9 @@ export function SolutionsPage({ onApplyPlan, onNavigate }: SolutionsPageProps) {
       <section className="bg-[#F8F9FA] border-b border-[#E8EAED] py-16 lg:py-20">
         <div className="max-w-[1200px] mx-auto px-6">
           <div className="max-w-2xl mb-10">
-            <p className="text-[13px] font-medium text-[#5F6368] mb-2">Technology ecosystem</p>
+            <p className="text-[13px] font-medium text-[#5F6368] mb-2">Tools we use</p>
             <h2 className="font-display text-[28px] font-semibold text-[#202124] tracking-[-0.02em]">
-              Native integration across your existing stack
+              Works with the platforms you already use
             </h2>
           </div>
 
@@ -113,12 +113,12 @@ export function SolutionsPage({ onApplyPlan, onNavigate }: SolutionsPageProps) {
       <IndustriesSection />
 
       <CtaBanner
-        eyebrow="Not sure which model fits?"
-        title="Compare transparent tiers or run a free readiness check"
-        description="Use our interactive pricing guide and free marketing tools before speaking with our team."
-        primaryLabel="Open Free Tools"
+        eyebrow="Not sure which fits?"
+        title="Compare prices or try the free checks first"
+        description="Look at our simple pricing tiers or test your own pages with the free tools before messaging us."
+        primaryLabel="Open free tools"
         onPrimary={() => onNavigate('/tools')}
-        secondaryLabel="View Pricing"
+        secondaryLabel="See pricing"
         onSecondary={() => onNavigate('/pricing')}
       />
     </>

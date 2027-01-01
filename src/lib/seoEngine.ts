@@ -413,13 +413,13 @@ export function mergeEntitySeo(
 }
 
 export const DEFAULT_GLOBAL_SEO: GlobalSeoConfig = {
-  titleSeparator: '—',
-  homeTitle: 'IGDMA — International Growth & Digital Marketing Agency',
+  titleSeparator: '|',
+  homeTitle: 'IGDMA | SEO & AI Search Optimization Agency',
   homeDescription:
-    'International Growth & Digital Marketing Agency (IGDMA) helps businesses improve search rankings, increase organic traffic, strengthen AI search visibility (GEO), and scale through SEO, paid media, social media, and web development.',
+    'IGDMA is an SEO-focused digital growth agency helping businesses strengthen visibility across Google Search, AI Overviews, ChatGPT, and Perplexity.',
   postTitleTemplate: '%title% %sep% %sitename%',
   serviceTitleTemplate: '%title% Services %sep% %sitename%',
-  defaultOgImage: '/src/assets/images/igdma-logo.png',
+  defaultOgImage: 'https://igdma.com/igdma-logo.png',
   twitterHandle: '@igdma',
   googleVerification: '',
   bingVerification: '',
@@ -429,8 +429,8 @@ export const DEFAULT_GLOBAL_SEO: GlobalSeoConfig = {
   orgType: 'ProfessionalService',
   orgName: 'IGDMA',
   orgAlternateName: 'International Growth & Digital Marketing Agency',
-  orgLogo: 'https://igdma.com/wp-content/uploads/2026/11/cropped-igdma-fav-site-icon.png',
-  priceRange: '$$',
+  orgLogo: 'https://igdma.com/igdma-logo.png',
+  priceRange: '$50 - $400+/month',
   streetAddress: '174/1 North Chayabithi',
   locality: 'Gazipur',
   postalCode: '1700',
@@ -458,7 +458,7 @@ export const DEFAULT_GLOBAL_SEO: GlobalSeoConfig = {
   aiCrawlersPolicy: 'allowSearchOnly',
   enableLlmsTxt: true,
   brandEntityBio:
-    'IGDMA (International Growth & Digital Marketing Agency) is a global full-funnel digital marketing and SEO agency specializing in Technical SEO, AI Search Optimization (GEO), Content Strategy, Paid Media, Digital PR, CRO, Web Development, and GA4 Attribution.',
+    'IGDMA – International Growth & Digital Marketing Agency – is an SEO-focused digital growth agency based in Gazipur, Bangladesh, specializing in technical SEO, on-page and off-page SEO, e-commerce SEO, content strategy, and AI Search Optimization (GEO/AEO).',
   llmsTxtCustomNotes: '',
   hreflangEntries: [
     { lang: 'en', url: 'https://igdma.com/' },
@@ -1702,7 +1702,7 @@ export function buildSiteOrganizationSchema(
     name: config.orgName || settings.brandName.toUpperCase(),
     alternateName: config.orgAlternateName || settings.fullName,
     url: baseUrl,
-    logo: config.orgLogo || `${baseUrl}/src/assets/images/igdma-logo.png`,
+    logo: config.orgLogo || `${baseUrl}/igdma-logo.png`,
     description: config.brandEntityBio || config.homeDescription || settings.tagline,
     email: settings.email,
     telephone: settings.phone,

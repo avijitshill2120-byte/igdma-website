@@ -30,7 +30,7 @@ export function Footer({ currentPath = '/', onNavigate, onSelectCategory }: Foot
 
   const jumpToCategory = (category: ServiceCategory) => {
     onSelectCategory?.(category);
-    onNavigate('/services');
+    onNavigate(category === 'all' ? '/services' : `/services/category/${encodeURIComponent(category)}`);
   };
 
   const handleSubscribe = async (event: FormEvent) => {
@@ -65,7 +65,7 @@ export function Footer({ currentPath = '/', onNavigate, onSelectCategory }: Foot
                 className="inline-flex items-center gap-2.5 cursor-pointer hover:opacity-85 transition-opacity"
               >
                 <img
-                  src="/src/assets/images/igdma-logo.png"
+                  src="/igdma-logo.png"
                   alt="IGDMA logo"
                   className="h-8 w-auto object-contain"
                 />
@@ -226,7 +226,7 @@ export function Footer({ currentPath = '/', onNavigate, onSelectCategory }: Foot
             <p className="text-[13px] leading-[1.55] text-[#70757A] pt-1">{settings.address}</p>
             <button
               type="button"
-              onClick={() => onNavigate('/contact')}
+              onClick={() => onNavigate('/contact/audit')}
               className="block text-left text-[#1A73E8] font-medium hover:text-[#174EA6] cursor-pointer pt-1"
             >
               Request Free Audit
@@ -236,8 +236,8 @@ export function Footer({ currentPath = '/', onNavigate, onSelectCategory }: Foot
 
         <div className="pt-8 flex flex-wrap items-center justify-between gap-4 text-[13px] text-[#5F6368]">
           <p>
-            © {new Date().getFullYear()} {settings.brandName.toUpperCase()} — {settings.fullName}.
-            All rights reserved.
+            © {new Date().getFullYear()} {settings.brandName.toUpperCase()} – {settings.fullName}.
+            All Rights Reserved. | Empowering Businesses Through Digital Growth.
           </p>
           <div className="flex flex-wrap items-center gap-4">
             <span>{settings.domain} · Gazipur, Bangladesh</span>

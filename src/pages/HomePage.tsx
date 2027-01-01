@@ -1,11 +1,9 @@
 import { ArrowRight, ArrowUpRight } from 'lucide-react';
 import {
-  CLIENT_BRANDS,
   HERO_METRICS,
   IMAGES,
   SERVICE_CATEGORIES,
   ServiceCategory,
-  TESTIMONIALS,
 } from '../data/agencyData';
 import { useCms } from '../lib/cmsStore';
 import { ImageWithFallback } from '../components/ImageWithFallback';
@@ -26,10 +24,18 @@ export function HomePage({ onNavigate, onSelectCategory }: HomePageProps) {
     ...activeCaseStudies.filter((c) => !c.featured),
   ].slice(0, 2);
   const flagshipService = activeServices[0] ?? services[0];
-  const heroMetrics = pageControl.heroMetrics.length > 0 ? pageControl.heroMetrics : HERO_METRICS;
-  const clientBrands =
-    pageControl.clientBrands.length > 0 ? pageControl.clientBrands : CLIENT_BRANDS;
-  const leadTestimonial = pageControl.testimonials[0] ?? TESTIMONIALS[0];
+  const hasLegacyMetrics = pageControl.heroMetrics.some(
+    (m) => m.value.includes('$64.8M') || m.value.includes('+214%')
+  );
+  const heroMetrics =
+    pageControl.heroMetrics.length > 0 && !hasLegacyMetrics
+      ? pageControl.heroMetrics
+      : HERO_METRICS;
+  const hasLegacyBrands = pageControl.clientBrands.includes('Northfield Hardware');
+  const clientBrands = hasLegacyBrands ? [] : pageControl.clientBrands;
+  const rawTestimonial = pageControl.testimonials[0] ?? null;
+  const leadTestimonial =
+    rawTestimonial && rawTestimonial.author === 'Hannah Lindholm' ? null : rawTestimonial;
   const categorySummary = SERVICE_CATEGORIES.filter((cat) => cat.id !== 'all').map((cat) => ({
     ...cat,
     count: activeServices.filter((s) => s.category === cat.id).length,
@@ -64,7 +70,7 @@ export function HomePage({ onNavigate, onSelectCategory }: HomePageProps) {
                   onClick={() => onNavigate('/contact')}
                   className="inline-flex items-center justify-center gap-2 h-12 px-7 rounded-full bg-[#1A73E8] text-white text-[15px] font-medium hover:bg-[#1765CC] active:scale-[0.98] transition-all whitespace-nowrap cursor-pointer"
                 >
-                  Get Free Growth Audit
+                  Request an SEO Audit
                   <ArrowRight className="w-4 h-4" />
                 </button>
 
@@ -73,7 +79,7 @@ export function HomePage({ onNavigate, onSelectCategory }: HomePageProps) {
                   onClick={() => onNavigate('/services')}
                   className="inline-flex items-center gap-1.5 h-12 text-[15px] font-medium text-[#1A73E8] hover:text-[#174EA6] underline-offset-4 hover:underline transition-colors whitespace-nowrap cursor-pointer"
                 >
-                  Explore all {activeServices.length || services.length} services
+                  Explore SEO Services
                 </button>
               </div>
             </div>
@@ -105,18 +111,34 @@ export function HomePage({ onNavigate, onSelectCategory }: HomePageProps) {
             ))}
           </div>
 
-          <div className="mt-10 p-1 border-t border-[#E8EAED] flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-            <span className="text-[12px] font-medium text-[#70757A] shrink-0">
-              Trusted by marketing & product teams at
-            </span>
-            <div className="flex flex-wrap items-center gap-x-6 gap-y-2 text-[13px] font-display font-semibold text-[#5F6368]">
-              {clientBrands.map((brand) => (
-                <span key={brand} className="whitespace-nowrap">
-                  {brand}
-                </span>
-              ))}
+          {clientBrands.length > 0 && (
+            <div className="mt-10 p-1 border-t border-[#E8EAED] flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+              <span className="text-[12px] font-medium text-[#70757A] shrink-0">
+                Clients we have worked with
+              </span>
+              <div className="flex flex-wrap items-center gap-x-6 gap-y-2 text-[13px] font-display font-semibold text-[#5F6368]">
+                {clientBrands.map((brand) => (
+                  <span key={brand} className="whitespace-nowrap">
+                    {brand}
+                  </span>
+                ))}
+              </div>
             </div>
-          </div>
+          )}
+          {clientBrands.length === 0 && (
+            <div className="mt-10 pt-5 border-t border-[#E8EAED] flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+              <span className="text-[12px] font-medium text-[#70757A] shrink-0">
+                Platforms we work on every day
+              </span>
+              <div className="flex flex-wrap items-center gap-x-5 gap-y-2 text-[13px] font-medium text-[#5F6368]">
+                {['Google Search', 'GA4', 'Google Ads', 'Meta Ads', 'WordPress', 'Shopify', 'Semrush'].map((tool) => (
+                  <span key={tool} className="whitespace-nowrap">
+                    {tool}
+                  </span>
+                ))}
+              </div>
+            </div>
+          )}
         </div>
       </section>
 
@@ -125,10 +147,10 @@ export function HomePage({ onNavigate, onSelectCategory }: HomePageProps) {
           <div className="flex flex-col md:flex-row md:items-end justify-between gap-6">
             <div className="max-w-2xl">
               <p className="text-[13px] font-medium text-[#1A73E8] mb-3">
-                Complete marketing architecture
+                Core Services
               </p>
               <h2 className="font-display font-semibold text-[#202124] tracking-[-0.025em] leading-[1.15] text-[clamp(1.85rem,3vw,2.65rem)]">
-                Six integrated practices. One revenue ledger.
+                SEO, content, and digital growth built around search intent
               </h2>
             </div>
 
@@ -137,7 +159,7 @@ export function HomePage({ onNavigate, onSelectCategory }: HomePageProps) {
               onClick={() => onNavigate('/services')}
               className="inline-flex items-center gap-1.5 text-[14px] font-medium text-[#1A73E8] hover:text-[#174EA6] whitespace-nowrap cursor-pointer"
             >
-              Browse full directory
+              Explore SEO Services
               <ArrowUpRight className="w-4 h-4" />
             </button>
           </div>
@@ -189,7 +211,9 @@ export function HomePage({ onNavigate, onSelectCategory }: HomePageProps) {
                 type="button"
                 onClick={() => {
                   onSelectCategory(cat.id);
-                  onNavigate('/services');
+                  onNavigate(
+                    cat.id === 'all' ? '/services' : `/services/category/${encodeURIComponent(cat.id)}`
+                  );
                 }}
                 className="text-left group rounded-[24px] bg-white border border-[#DADCE0] p-7 flex flex-col justify-between hover:bg-[#F8F9FA] transition-colors cursor-pointer"
               >
@@ -219,10 +243,10 @@ export function HomePage({ onNavigate, onSelectCategory }: HomePageProps) {
           <div className="flex flex-col md:flex-row md:items-end justify-between gap-6">
             <div className="max-w-2xl">
               <p className="text-[13px] font-medium text-[#5F6368] mb-3">
-                Verified outcomes · CRM reconciled
+                Illustrative Examples
               </p>
               <h2 className="font-display font-semibold text-[#202124] tracking-[-0.025em] leading-[1.15] text-[clamp(1.85rem,3vw,2.65rem)]">
-                Recent client results
+                How we structure SEO and growth engagements
               </h2>
             </div>
             <button
@@ -230,7 +254,7 @@ export function HomePage({ onNavigate, onSelectCategory }: HomePageProps) {
               onClick={() => onNavigate('/results')}
               className="inline-flex items-center gap-1.5 text-[14px] font-medium text-[#1A73E8] hover:text-[#174EA6] whitespace-nowrap cursor-pointer"
             >
-              All case studies & industries
+              View Examples
               <ArrowUpRight className="w-4 h-4" />
             </button>
           </div>
@@ -311,10 +335,10 @@ export function HomePage({ onNavigate, onSelectCategory }: HomePageProps) {
           <div className="flex flex-col md:flex-row md:items-end justify-between gap-6">
             <div className="max-w-2xl">
               <p className="text-[13px] font-medium text-[#1A73E8] mb-3">
-                The IGDMA Blog · Featured stories
+                Resources
               </p>
               <h2 className="font-display font-semibold text-[#202124] tracking-[-0.025em] leading-[1.15] text-[clamp(1.85rem,3vw,2.65rem)]">
-                Fresh research from our search &amp; data teams
+                Guides on SEO, technical audits, and AI search
               </h2>
             </div>
             <button
@@ -322,7 +346,7 @@ export function HomePage({ onNavigate, onSelectCategory }: HomePageProps) {
               onClick={() => onNavigate('/insights')}
               className="inline-flex items-center gap-1.5 text-[14px] font-medium text-[#1A73E8] hover:text-[#174EA6] whitespace-nowrap cursor-pointer"
             >
-              Visit The IGDMA Blog
+              Browse Resources
               <ArrowUpRight className="w-4 h-4" />
             </button>
           </div>
@@ -422,13 +446,54 @@ export function HomePage({ onNavigate, onSelectCategory }: HomePageProps) {
         </div>
       </section>
 
+      <section className="bg-[#F8F9FA] border-b border-[#E8EAED] py-20">
+        <div className="max-w-[1200px] mx-auto px-6">
+          <div className="max-w-2xl mb-10">
+            <p className="text-[13px] font-medium text-[#1A73E8] mb-2">Common questions</p>
+            <h2 className="font-display font-semibold text-[#202124] tracking-[-0.025em] leading-[1.15] text-[clamp(1.75rem,2.8vw,2.35rem)]">
+              Key details about working with IGDMA
+            </h2>
+          </div>
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+            {[
+              {
+                q: "What makes IGDMA's approach to SEO and AI search different?",
+                a: 'We focus on clear technical foundations, honest reporting, and business-relevant content rather than inflated promises or disconnected tactics.',
+              },
+              {
+                q: 'What is the difference between GEO and AEO?',
+                a: 'GEO (Generative Engine Optimization) helps generative AI systems understand and represent your brand accurately. AEO (Answer Engine Optimization) organizes direct, factual answers for answer-oriented search experiences. Both rely on strong technical SEO and clear, trustworthy content.',
+              },
+              {
+                q: 'Do you guarantee first-page rankings or AI citations?',
+                a: 'No. Search algorithms and AI platforms change constantly, and no agency can honestly guarantee specific rankings, traffic totals, or AI mentions. We focus on proven fundamentals, transparent execution, and measurable reporting.',
+              },
+              {
+                q: 'How do engagements and pricing work?',
+                a: 'Based on your needs, you can start with a one-time project (from $50), a monthly plan ($400/month for 50 dedicated hours), or hourly consulting and support (from $10/hour).',
+              },
+            ].map((item) => (
+              <div
+                key={item.q}
+                className="rounded-2xl bg-white border border-[#DADCE0] p-6 space-y-2.5"
+              >
+                <h3 className="font-display text-[17px] font-semibold text-[#202124] leading-[1.3]">
+                  {item.q}
+                </h3>
+                <p className="text-[14.5px] leading-[1.65] text-[#5F6368]">{item.a}</p>
+              </div>
+            ))}
+          </div>
+        </div>
+      </section>
+
       <CtaBanner
-        eyebrow="Start with data, not retainers"
-        title="Get a prioritized 90-day SEO & digital marketing audit"
-        description="See our exact recommendations across crawl health, AI search citations, paid media efficiency, email retention, and GA4 accuracy before committing."
-        primaryLabel="Request Free Audit"
+        eyebrow="Next Step"
+        title="Discuss your website and search priorities"
+        description="Share your domain and business goals. We review every inquiry carefully and respond with practical next steps—without aggressive sales pressure."
+        primaryLabel="Request a Consultation"
         onPrimary={() => onNavigate('/contact')}
-        secondaryLabel="View Pricing & Estimator"
+        secondaryLabel="Explore Pricing"
         onSecondary={() => onNavigate('/pricing')}
       />
     </>

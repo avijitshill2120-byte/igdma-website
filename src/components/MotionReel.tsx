@@ -24,14 +24,14 @@ export function MotionReel() {
         <div className="flex flex-col md:flex-row md:items-end justify-between gap-6 mb-10">
           <div className="max-w-2xl">
             <p className="text-[13px] font-medium text-[#5F6368] mb-3">
-              How we work
+              Our Process
               <span aria-hidden="true" className="mx-2 text-[#DADCE0]">
                 ·
               </span>
-              4-phase growth process
+              4-phase methodology
             </p>
             <h2 className="font-display font-semibold text-[#202124] tracking-[-0.025em] leading-[1.15] text-[clamp(1.85rem,3vw,2.65rem)]">
-              From audit to compounding revenue in one quarter
+              A structured approach from initial audit to ongoing optimization
             </h2>
           </div>
 

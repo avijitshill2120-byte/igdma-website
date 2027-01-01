@@ -101,7 +101,9 @@ export function SeoHeadManager({ path, route, onNavigate }: SeoHeadManagerProps)
       path.startsWith('/services/') ||
       path.startsWith('/insights/') ||
       path.startsWith('/results/') ||
-      path.startsWith('/case-studies/')
+      path.startsWith('/case-studies/') ||
+      path.startsWith('/tools/') ||
+      path.startsWith('/contact/')
     ) {
       return;
     }
@@ -196,7 +198,7 @@ export function SeoHeadManager({ path, route, onNavigate }: SeoHeadManagerProps)
     let title = seoConfig.homeTitle || `${sitename} ${sep} ${settings.fullName}`;
     let description = seoConfig.homeDescription || settings.tagline;
     let canonical = `${baseUrl}/#${path}`;
-    let ogImage = seoConfig.defaultOgImage || '/src/assets/images/igdma-logo.png';
+    let ogImage = seoConfig.defaultOgImage || 'https://igdma.com/igdma-logo.png';
     let ogType = 'website';
     let twitterCard: 'summary_large_image' | 'summary' = 'summary_large_image';
     let robotsContent = 'index, follow, max-snippet:-1, max-image-preview:large';

@@ -11,11 +11,11 @@ interface AuditSectionProps {
 }
 
 const BUDGET_TIERS = [
-  '$5k–$10k / month',
-  '$10k–$25k / month',
-  '$25k–$50k / month',
-  '$50k+ / month',
-  'One-time audit or project',
+  'One-time project ($50+)',
+  'Monthly plan ($400/mo · 50 hrs)',
+  'Hourly help ($10+/hr)',
+  '$500–$1,500 / month',
+  'Not sure yet',
 ];
 
 const QUICK_SERVICE_OPTIONS = [
@@ -106,34 +106,33 @@ export function AuditSection({
       <div className="max-w-[1200px] mx-auto px-6 grid grid-cols-1 lg:grid-cols-12 gap-12 items-start">
         <div className="lg:col-span-5">
           <p className="text-[13px] font-medium text-[#1A73E8] mb-3">
-            Free digital marketing & SEO audit
+            SEO &amp; AI Search Audit Request
           </p>
           <h2 className="font-display font-semibold text-[#202124] tracking-[-0.025em] leading-[1.15] text-[clamp(1.85rem,3vw,2.65rem)]">
-            Start with a real multi-channel diagnostic
+            Identify the highest-impact opportunities on your site
           </h2>
           <p className="mt-4 text-[16px] leading-[1.65] text-[#5F6368]">
-            We review your crawl health, Core Web Vitals field data, AI search citations, paid
-            media waste, email retention gaps, and GA4 accuracy—then return a prioritized 90-day
-            roadmap.
+            We evaluate technical crawlability, on-page structure, mobile performance, AI search
+            readiness (GEO/AEO), and analytics setup to recommend prioritized next steps.
           </p>
 
           <dl className="mt-8 pt-8 border-t border-[#E8EAED] space-y-5 text-[14px]">
             <div>
-              <dt className="font-semibold text-[#202124]">01. Initial audit snapshot</dt>
+              <dt className="font-semibold text-[#202124]">01. Initial site review</dt>
               <dd className="text-[#5F6368] mt-1">
-                Delivered before our first call so every minute focuses on revenue opportunities.
+                Receive structured observations about your website before committing to any scope.
               </dd>
             </div>
             <div>
-              <dt className="font-semibold text-[#202124]">02. Senior specialists, zero handoffs</dt>
+              <dt className="font-semibold text-[#202124]">02. Direct founder consultation</dt>
               <dd className="text-[#5F6368] mt-1">
-                Speak directly with our Principal Search Engineer and Performance Media Lead.
+                Discuss findings and business priorities directly with Avijit Shill or Hridoy Hossain.
               </dd>
             </div>
             <div>
-              <dt className="font-semibold text-[#202124]">03. Flexible 90-day roadmap</dt>
+              <dt className="font-semibold text-[#202124]">03. Realistic, approved scope</dt>
               <dd className="text-[#5F6368] mt-1">
-                Start with one priority channel or integrate full-funnel growth—no deceptive lock-ins.
+                Start with a focused project (from $50), hourly consulting, or the $400/month plan.
               </dd>
             </div>
           </dl>

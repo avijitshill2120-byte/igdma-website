@@ -1,4 +1,4 @@
-import { FormEvent, useMemo, useState } from 'react';
+import { FormEvent, useEffect, useMemo, useState } from 'react';
 import { ArrowRight, ArrowUpRight, Bookmark, Search } from 'lucide-react';
 import { BLOG_CATEGORIES, BlogCategory } from '../data/blogData';
 import { useCms } from '../lib/cmsStore';
@@ -6,18 +6,56 @@ import { useBookmarks } from '../lib/useBookmarks';
 import { ImageWithFallback } from '../components/ImageWithFallback';
 import { CtaBanner } from '../components/CtaBanner';
 
-interface InsightsPageProps {
-  onNavigate: (path: string) => void;
+const CATEGORY_TO_SLUG: Record<BlogCategory, string> = {
+  All: '',
+  'AI Search & GEO': 'ai-search-geo',
+  'Technical SEO': 'technical-seo',
+  'Paid Media': 'paid-media',
+  'Analytics & Data': 'analytics-data',
+  'Creative & Content': 'creative-content',
+  'Company News': 'company-news',
+  Saved: 'saved',
+};
+
+const SLUG_TO_CATEGORY: Record<string, BlogCategory> = Object.entries(CATEGORY_TO_SLUG).reduce(
+  (acc, [cat, slug]) => {
+    if (slug) acc[slug] = cat as BlogCategory;
+    return acc;
+  },
+  {} as Record<string, BlogCategory>
+);
+
+function parseBlogCategory(raw?: string): BlogCategory {
+  if (!raw) return 'All';
+  const normalized = raw.toLowerCase().trim();
+  return SLUG_TO_CATEGORY[normalized] ?? 'All';
 }
 
-export function InsightsPage({ onNavigate }: InsightsPageProps) {
+interface InsightsPageProps {
+  onNavigate: (path: string) => void;
+  routeCategory?: string;
+}
+
+export function InsightsPage({ onNavigate, routeCategory }: InsightsPageProps) {
   const { publishedPosts } = useCms();
-  const [activeCategory, setActiveCategory] = useState<BlogCategory>('All');
+  const [activeCategory, setActiveCategory] = useState<BlogCategory>(() =>
+    parseBlogCategory(routeCategory)
+  );
   const [query, setQuery] = useState('');
   const [subEmail, setSubEmail] = useState('');
   const [subscribed, setSubscribed] = useState(false);
   const [subError, setSubError] = useState<string | null>(null);
   const { savedIds, toggleBookmark, isBookmarked } = useBookmarks();
+
+  useEffect(() => {
+    setActiveCategory(parseBlogCategory(routeCategory));
+  }, [routeCategory]);
+
+  const handleSelectCategory = (category: BlogCategory) => {
+    setActiveCategory(category);
+    const slug = CATEGORY_TO_SLUG[category];
+    onNavigate(slug ? `/insights/category/${slug}` : '/insights');
+  };
 
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -73,10 +111,10 @@ export function InsightsPage({ onNavigate }: InsightsPageProps) {
           <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-6">
             <div className="max-w-2xl">
               <p className="text-[13px] font-medium text-[#1A73E8] mb-2">
-                The IGDMA Blog · Stories, research &amp; playbooks
+                IGDMA Resources
               </p>
               <h1 className="font-display font-semibold text-[#202124] tracking-[-0.03em] leading-[1.08] text-[clamp(2.3rem,4.2vw,3.5rem)]">
-                Ideas shaping search and modern growth
+                Research and practical guides on SEO and AI search
               </h1>
             </div>
 
@@ -115,7 +153,7 @@ export function InsightsPage({ onNavigate }: InsightsPageProps) {
                   role="tab"
                   aria-selected={active}
                   type="button"
-                  onClick={() => setActiveCategory(category)}
+                  onClick={() => handleSelectCategory(category)}
                   className={`relative pb-3.5 text-[14px] font-medium whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
                     active ? 'text-[#1A73E8]' : 'text-[#5F6368] hover:text-[#202124]'
                   }`}
@@ -326,7 +364,7 @@ export function InsightsPage({ onNavigate }: InsightsPageProps) {
               <button
                 type="button"
                 onClick={() => {
-                  setActiveCategory('All');
+                  handleSelectCategory('All');
                   setQuery('');
                 }}
                 className="mt-5 h-10 px-5 rounded-full bg-[#1A73E8] text-white text-[13px] font-medium cursor-pointer"
@@ -419,11 +457,10 @@ export function InsightsPage({ onNavigate }: InsightsPageProps) {
         <div className="max-w-[1200px] mx-auto px-6 flex flex-col lg:flex-row lg:items-center justify-between gap-8">
           <div className="max-w-xl">
             <h2 className="font-display text-[26px] font-semibold tracking-[-0.02em] text-[#202124]">
-              Get the latest search & growth notes in your inbox
+              Receive SEO and AI search notes by email
             </h2>
             <p className="mt-2 text-[15px] text-[#5F6368]">
-              One monthly dispatch written by our engineers and strategists. No spam, no recycled
-              lists.
+              Occasional updates covering technical SEO, e-commerce search, and GEO/AEO. Unsubscribe anytime.
             </p>
           </div>
 
@@ -459,13 +496,13 @@ export function InsightsPage({ onNavigate }: InsightsPageProps) {
       </section>
 
       <CtaBanner
-        eyebrow="Open architecture"
-        title="Inspect the full website plan & design blueprint"
-        description="Explore all 14 routes, section drafts, color tokens, typography scale, motion curves, and JSON-LD schema powering IGDMA (igdma.com)."
-        primaryLabel="Open Site Blueprint"
-        onPrimary={() => onNavigate('/blueprint')}
-        secondaryLabel="Request Free Audit"
-        onSecondary={() => onNavigate('/contact')}
+        eyebrow="Need a hand?"
+        title="Want us to check one of these on your site?"
+        description="Send your link and tell us what you read. We will reply with plain feedback on what applies to your website."
+        primaryLabel="Request a free audit"
+        onPrimary={() => onNavigate('/contact/audit')}
+        secondaryLabel="See pricing"
+        onSecondary={() => onNavigate('/pricing')}
       />
     </>
   );

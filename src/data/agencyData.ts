@@ -27,24 +27,24 @@ export interface HeroMetric {
 
 export const HERO_METRICS: HeroMetric[] = [
   {
-    value: '+214%',
-    label: 'Organic pipeline growth',
-    context: 'Median 12-month client lift',
+    value: 'From $50',
+    label: 'One-time projects',
+    context: 'SEO audits, fixes, or focused setup',
   },
   {
-    value: '98 / 100',
-    label: 'Core Web Vitals pass rate',
-    context: 'Field data at p75 mobile',
+    value: '$400 / mo',
+    label: 'Monthly plan',
+    context: '50 dedicated hours · No lock-in',
   },
   {
-    value: '$64.8M',
-    label: 'Attributed client revenue',
-    context: 'Reconciled across GA4 & CRM',
+    value: 'From $10 / hr',
+    label: 'Hourly consulting',
+    context: 'Targeted reviews and support',
   },
   {
-    value: '18+',
-    label: 'Integrated growth disciplines',
-    context: 'SEO, AI search, paid, content & CRO',
+    value: 'Global',
+    label: 'Remote delivery',
+    context: 'Based in Gazipur · Serving worldwide',
   },
 ];
 
@@ -61,52 +61,52 @@ export const SEO_PILLARS: SeoPillar[] = [
   {
     id: 'serp',
     index: '01',
-    title: 'Entity & Rich Result Architecture',
+    title: 'On-Page Structure & Rich Data',
     summary:
-      'We structure pages around how search engines parse entities, buyer questions, and product attributes—winning high-CTR placements across classic and rich SERPs.',
+      'Clear headings, metadata, internal links, and structured schema help search engines interpret your pages accurately and present relevant information in search results.',
     engineeringNote:
-      'Validated JSON-LD graphs, canonical internal linking, and intent-matched title systems tested against Search Console CTR curves.',
-    outcome: '+38% average organic click-through rate',
+      'Logical heading hierarchy, validated JSON-LD schema, canonical links, and intent-aligned titles and descriptions.',
+    outcome: 'Stronger clarity and relevance for search engines and visitors',
   },
   {
     id: 'geo',
     index: '02',
-    title: 'AI Search & GEO Visibility',
+    title: 'AI Search Optimization (GEO & AEO)',
     summary:
-      'Buyers now discover vendors through Google AI Overviews, ChatGPT, and Perplexity. We engineer citation-worthy facts, original research, and structured entity signals.',
+      'GEO helps generative AI systems understand and represent your brand accurately, while AEO organizes direct, factual answers for answer-focused experiences across Google AI Overviews, ChatGPT, Perplexity, and Gemini.',
     engineeringNote:
-      'Brand entity alignment, answer-first content formatting, clean crawler access rules, and third-party corroboration through digital PR.',
-    outcome: '3.2x higher share of brand citations in AI answers',
+      'Entity consistency, factual clarity, structured answer blocks, crawler accessibility, and credible third-party brand context.',
+    outcome: 'Better readiness for AI discovery without guaranteed citations',
   },
   {
     id: 'vitals',
     index: '03',
-    title: 'Core Web Vitals & Edge Delivery',
+    title: 'Performance & Mobile Experience',
     summary:
-      'Speed is both a ranking signal and a conversion multiplier. Our engineers tune rendering paths, fonts, images, and caching directly beside your developers.',
+      'Slow loading and shifting layouts affect both usability and crawl efficiency. We review image sizing, render-blocking scripts, and Core Web Vitals on mobile connections.',
     engineeringNote:
-      'Sub-1.5s LCP, responsive INP interactions, and near-zero CLS engineered against real CrUX mobile field telemetry.',
-    outcome: '98% of client templates pass all three metrics',
+      'Field performance review, asset compression, font loading, and layout stability checks.',
+    outcome: 'Smoother browsing experience across mobile and desktop',
   },
   {
     id: 'crawl',
     index: '04',
-    title: 'Crawl Budget & Indexation Hygiene',
+    title: 'Crawlability & Indexation Hygiene',
     summary:
-      'Large sites silently lose rankings to duplicate parameters, orphaned routes, and heavy JavaScript rendering. We diagnose raw server logs directly.',
+      'Duplicate URLs, broken redirects, and sitemap errors can prevent search engines from discovering important pages. We audit Search Console coverage and site architecture directly.',
     engineeringNote:
-      'Server-log analysis, dynamic XML sitemaps, clean hreflang matrices, and automated CI checks before every production deploy.',
-    outcome: '-62% wasted crawler requests on average',
+      'XML sitemap validation, redirect hygiene, robots.txt review, and canonical consistency checks.',
+    outcome: 'Search engines focus on your most important pages',
   },
   {
     id: 'attribution',
     index: '05',
-    title: 'Search-to-Revenue Attribution',
+    title: 'Analytics & Search Measurement',
     summary:
-      'Rankings only matter when finance trusts the pipeline report. We connect organic, AI referral, and paid sessions straight to qualified revenue.',
+      'Reliable tracking shows which pages and channels contribute to inquiries. We align GA4 and Search Console reporting with clear business metrics instead of vanity numbers.',
     engineeringNote:
-      'First-party server-side tagging, BigQuery warehouse exports, and cohort-level payback models separating brand from non-brand demand.',
-    outcome: '100% CRM-reconciled monthly reporting',
+      'Event tracking validation, Search Console monitoring, and transparent monthly summaries.',
+    outcome: 'Clearer visibility into performance and next priorities',
   },
 ];
 
@@ -861,50 +861,50 @@ export const REEL_CHAPTERS: ReelChapter[] = [
   {
     id: 'research',
     index: '01',
-    title: 'Audit & intent discovery',
+    title: 'Audit & Research',
     duration: '00:08',
     durationSec: 8,
     caption:
-      'Every engagement starts with raw query logs, server crawl data, paid waste audits, and buyer interview transcripts—never recycled templates.',
-    speaker: 'Strategy Lead · Weeks 1–2',
+      'We evaluate site architecture, indexing, search intent, competitor positioning, and current AI search visibility before recommending priorities.',
+    speaker: 'Phase 01 · Discovery',
     image: IMAGES.reelResearch,
-    keyTakeaway: '1,200+ intent clusters mapped prior to launch',
+    keyTakeaway: 'Prioritized findings tied to business goals',
   },
   {
     id: 'architecture',
     index: '02',
-    title: 'Technical & tracking foundation',
+    title: 'Technical & Content Foundation',
     duration: '00:08',
     durationSec: 8,
     caption:
-      'Our engineers partner directly with your developers to streamline crawl paths, structured schema, Core Web Vitals, and server-side GA4 tracking.',
-    speaker: 'Principal Engineer · Weeks 3–6',
+      'We address crawlability issues, metadata, structured data, mobile performance bottlenecks, and GA4/Search Console tracking accuracy.',
+    speaker: 'Phase 02 · Foundation',
     image: IMAGES.reelEngineering,
-    keyTakeaway: 'Sub-1.4s p75 mobile load times verified in CrUX',
+    keyTakeaway: 'Reliable technical and measurement baseline',
   },
   {
     id: 'collaboration',
     index: '03',
-    title: 'Integrated channel execution',
+    title: 'Focused Execution',
     duration: '00:08',
     durationSec: 8,
     caption:
-      'SEO, AI search, paid media, editorial, email, and CRO teams execute from one shared keyword and revenue ledger—zero siloed guesswork.',
-    speaker: 'Channel Directors · Months 2–4',
+      'We implement on-page improvements, publish intent-aligned content, support authority building, and execute GEO/AEO updates against your agreed scope.',
+    speaker: 'Phase 03 · Implementation',
     image: IMAGES.contentStudio,
-    keyTakeaway: 'Unified growth sprints across every active channel',
+    keyTakeaway: 'Structured delivery aligned to search intent',
   },
   {
     id: 'scale',
     index: '04',
-    title: 'Compounding revenue governance',
+    title: 'Review & Refinement',
     duration: '00:08',
     durationSec: 8,
     caption:
-      'Every experiment and content release is measured straight against CRM pipeline and contribution margin so growth compounds predictably.',
-    speaker: 'Executive Review · Quarterly Scale',
+      'Each cycle includes transparent reporting on completed work, observed Search Console and analytics trends, and recommended next priorities.',
+    speaker: 'Phase 04 · Reporting',
     image: IMAGES.heroStudio,
-    keyTakeaway: '+214% median organic pipeline across 12 months',
+    keyTakeaway: 'Clear reporting without unrealistic guarantees',
   },
 ];
 
@@ -1206,39 +1206,39 @@ export interface FaqItem {
 
 export const FAQ_ITEMS: FaqItem[] = [
   {
-    question: 'Do we have to hire IGDMA for full-service marketing, or can we start with SEO only?',
+    question: 'Do you guarantee first-page rankings, traffic totals, or AI citations?',
     answer:
-      '78% of new clients start with a focused engagement—most often Technical SEO, AI Search (GEO), Paid Search, or Analytics—and expand into content, paid social, email, and CRO once initial revenue milestones are proven.',
+      'No. Search algorithms and AI platforms evolve continuously, and no agency can responsibly guarantee specific rankings, traffic volumes, revenue, or AI mentions. We focus on solid technical SEO, research-driven content, and transparent reporting.',
   },
   {
-    question: 'How long does it take to see measurable ROI from SEO and digital marketing?',
+    question: 'What is the difference between GEO, AEO, and AI Search Visibility?',
     answer:
-      'Paid search, Shopping, paid social, email flows, and CRO typically generate measurable conversion gains within 30 to 60 days. Technical SEO and AI search fixes surface in Search Console within 2 to 4 weeks, compounding into major non-brand pipeline between months 4 and 12.',
+      'GEO (Generative Engine Optimization) focuses on how generative AI systems understand and represent your brand. AEO (Answer Engine Optimization) organizes direct, factual information for answer-oriented search experiences. AI Search Visibility evaluates how your brand and services appear across platforms such as Google AI Overviews, ChatGPT, Perplexity, and Gemini.',
   },
   {
-    question: 'How are retainers and project engagements structured?',
+    question: 'Can we start with one focused service or audit?',
     answer:
-      'Single-channel sprints and audits start as fixed-scope engagements delivered in 2 to 6 weeks. Ongoing multi-channel growth retainers are scoped transparently by engineering hours, content velocity, and active channels—with no deceptive multi-year lock-in contracts.',
+      'Yes. Many businesses begin with an SEO audit, technical fixes, or a focused content engagement before deciding on ongoing monthly support.',
   },
   {
-    question: 'Can you collaborate directly with our internal developers and marketing team?',
+    question: 'How do your engagement models and pricing work?',
     answer:
-      'Yes. We plug directly into Slack, Jira/Linear, GitHub, Figma, and Looker Studio. Instead of dropping vague slide decks on your desk, our specialists ship implementation specs, creative assets, and code PRs ready for review.',
+      'One-time projects start from $50 depending on scope, the monthly plan is $400/month for 50 dedicated hours, and hourly consulting and support start from $10/hour without long-term lock-ins.',
   },
   {
-    question: 'Do you optimize websites for AI search engines like ChatGPT, Perplexity, and Google AI Overviews?',
+    question: 'Do you work with businesses outside Bangladesh?',
     answer:
-      'Yes—every SEO engagement now includes Generative Engine Optimization (GEO): prompt visibility benchmarking, citation-friendly answer structure, connected JSON-LD entity graphs, and authoritative digital PR corroboration.',
+      'Yes. Our office is in Gazipur, Bangladesh, and we collaborate remotely with clients across international time zones.',
   },
   {
-    question: 'Who owns the ad accounts, analytics data, content, and code you produce?',
+    question: 'Who owns the analytics, accounts, and published content?',
     answer:
-      'You retain 100% ownership from day one. All ad accounts, GA4/BigQuery warehouses, content files, creative raw assets, and repository improvements live directly inside your organization’s accounts.',
+      'You retain ownership of your analytics properties, ad accounts, website files, and published content at all times.',
   },
   {
-    question: 'Which platforms and CMS stacks do you work with?',
+    question: 'Which platforms and tools do you commonly work with?',
     answer:
-      'We regularly engineer growth programs across Shopify Plus, custom React/Next.js headless stacks, Webflow, WordPress Enterprise, HubSpot, Salesforce, Klaviyo, Google Ads, Microsoft Ads, Meta, LinkedIn, TikTok, and Amazon.',
+      'We regularly work with WordPress, Shopify, custom web applications, Google Search Console, GA4, Google Ads, Meta Ads, and standard SEO research and auditing tools.',
   },
 ];
 

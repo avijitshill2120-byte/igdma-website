@@ -300,7 +300,7 @@ export function AdminSeoAudit({
               <div className="space-y-1">
                 <div className="text-[12.5px] text-[#202124] flex items-center gap-2">
                   <img
-                    src="/src/assets/images/igdma-icon.png"
+                    src="/igdma-icon.png"
                     alt=""
                     className="w-4 h-4 rounded-sm object-contain"
                   />

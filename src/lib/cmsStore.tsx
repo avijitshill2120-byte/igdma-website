@@ -468,15 +468,15 @@ export const DEFAULT_SETTINGS: SiteSettings = {
   fullName: 'International Growth & Digital Marketing Agency',
   domain: 'igdma.com',
   tagline:
-    'We help businesses grow through SEO, digital marketing, social media, web development, and AI-powered search visibility.',
-  heroEyebrow: 'IGDMA · International Growth & Digital Marketing Agency',
-  heroHeadline: 'Full-funnel marketing. Built to win search.',
+    'An SEO-focused digital growth agency helping businesses strengthen organic visibility across Google Search and AI-powered discovery platforms.',
+  heroEyebrow: 'SEO & AI Search Optimization Agency',
+  heroHeadline: 'Search visibility built for how customers find businesses today.',
   heroSubheadline:
-    'IGDMA — International Growth & Digital Marketing Agency — unites SEO, AI Search Optimization (GEO), Paid Search & Social, Content Strategy, Digital PR, Email Automation, CRO, Web Development, and GA4 Attribution inside one accountable team.',
+    'IGDMA helps businesses strengthen organic visibility across traditional search engines and AI-powered discovery platforms. We combine technical SEO, content strategy, and AI Search Optimization (GEO/AEO) into structured work tied to your business goals.',
   email: 'contact@igdma.com',
-  phone: '+880 19 560 029 896',
-  whatsappDisplay: '+880 19 560 029 896',
-  whatsappUrl: 'https://wa.me/8801560029896',
+  phone: '+880 1923-305996',
+  whatsappDisplay: '+880 1923-305996',
+  whatsappUrl: 'https://wa.me/8801923305996',
   address: '174/1 North Chayabithi, Gazipur 1700, Bangladesh',
   officeHours: 'Sun–Thu · 9:00 AM – 7:00 PM BST',
   facebook: 'https://www.facebook.com/igdmas/',
@@ -485,11 +485,68 @@ export const DEFAULT_SETTINGS: SiteSettings = {
   pinterest: 'https://www.pinterest.com/igdmapin/',
 };
 
+const LEGACY_SITE_SETTING_VALUES: Record<string, string[]> = {
+  tagline: [
+    'We help businesses grow through SEO, digital marketing, social media, web development, and AI-powered search visibility.',
+    'We help businesses grow through SEO, AI-powered search visibility, digital marketing, social media, paid advertising, and web development.',
+    'SEO, AI search updates, paid ads, social media, and website work for small and growing businesses.',
+  ],
+  heroEyebrow: [
+    'IGDMA · International Growth & Digital Marketing Agency',
+    'Growth-Focused Digital Marketing Agency',
+    'IGDMA · SEO & Digital Marketing',
+  ],
+  heroHeadline: [
+    'Full-funnel marketing. Built to win search.',
+    'Get Found Everywhere—From Google Search to AI Answers.',
+    'Practical SEO and digital marketing for growing businesses.',
+  ],
+  heroSubheadline: [
+    'IGDMA — International Growth & Digital Marketing Agency — unites SEO, AI Search Optimization (GEO), Paid Search & Social, Content Strategy, Digital PR, Email Automation, CRO, Web Development, and GA4 Attribution inside one accountable team.',
+    'IGDMA helps businesses turn online visibility into measurable growth. From SEO and AI-powered search optimization (GEO/AEO) to paid advertising, social media, and high-converting websites, we put your brand in front of the right customers wherever they search.',
+    'We help businesses show up on Google and AI search tools, run focused ad campaigns, manage social media, and build fast websites. Clear pricing, plain updates, no long-term lock-ins.',
+  ],
+  phone: ['+880 19 560 029 896', '+8801560029896'],
+  whatsappDisplay: ['+880 19 560 029 896', '+8801560029896'],
+  whatsappUrl: ['https://wa.me/8801560029896'],
+};
+
+function normalizeSiteSettings(raw: Record<string, unknown>): SiteSettings {
+  const pick = (key: keyof SiteSettings): string => {
+    const value = raw[key];
+    const str = value !== undefined && value !== null ? String(value) : DEFAULT_SETTINGS[key];
+    const legacy = LEGACY_SITE_SETTING_VALUES[key];
+    if (legacy && legacy.includes(str.trim())) {
+      return DEFAULT_SETTINGS[key];
+    }
+    return str;
+  };
+  return {
+    brandName: pick('brandName'),
+    fullName: pick('fullName'),
+    domain: pick('domain'),
+    tagline: pick('tagline'),
+    heroEyebrow: pick('heroEyebrow'),
+    heroHeadline: pick('heroHeadline'),
+    heroSubheadline: pick('heroSubheadline'),
+    email: pick('email'),
+    phone: pick('phone'),
+    whatsappDisplay: pick('whatsappDisplay'),
+    whatsappUrl: pick('whatsappUrl'),
+    address: pick('address'),
+    officeHours: pick('officeHours'),
+    facebook: pick('facebook'),
+    instagram: pick('instagram'),
+    youtube: pick('youtube'),
+    pinterest: pick('pinterest'),
+  };
+}
+
 const DEFAULT_MEDIA: MediaAsset[] = [
   {
     id: 'media-logo',
     label: 'IGDMA Official Ribbon Logo',
-    url: '/src/assets/images/igdma-logo.png',
+    url: '/igdma-logo.png',
     category: 'Branding',
     builtIn: true,
     addedAt: '2026-12-01',
@@ -497,7 +554,7 @@ const DEFAULT_MEDIA: MediaAsset[] = [
   {
     id: 'media-icon',
     label: 'IGDMA Site Favicon Icon',
-    url: '/src/assets/images/igdma-icon.png',
+    url: '/igdma-icon.png',
     category: 'Branding',
     builtIn: true,
     addedAt: '2026-12-01',
@@ -1823,7 +1880,7 @@ export function CmsProvider({ children }: { children: ReactNode }) {
                 ? (mysqlPublic.caseStudies as unknown as CmsCaseStudy[])
                 : fallback.caseStudies,
             settings: mysqlPublic.settings
-              ? ({ ...DEFAULT_SETTINGS, ...mysqlPublic.settings } as SiteSettings)
+              ? normalizeSiteSettings(mysqlPublic.settings as Record<string, unknown>)
               : fallback.settings,
           }));
           if (Array.isArray(mysqlPublic.pages)) {
@@ -1979,26 +2036,7 @@ export function CmsProvider({ children }: { children: ReactNode }) {
         if (settingsSnap.exists()) {
           anySeeded = true;
           const s = settingsSnap.data();
-          nextSettings = {
-            ...DEFAULT_SETTINGS,
-            brandName: String(s.brandName ?? DEFAULT_SETTINGS.brandName),
-            fullName: String(s.fullName ?? DEFAULT_SETTINGS.fullName),
-            domain: String(s.domain ?? DEFAULT_SETTINGS.domain),
-            tagline: String(s.tagline ?? DEFAULT_SETTINGS.tagline),
-            heroEyebrow: String(s.heroEyebrow ?? DEFAULT_SETTINGS.heroEyebrow),
-            heroHeadline: String(s.heroHeadline ?? DEFAULT_SETTINGS.heroHeadline),
-            heroSubheadline: String(s.heroSubheadline ?? DEFAULT_SETTINGS.heroSubheadline),
-            email: String(s.email ?? DEFAULT_SETTINGS.email),
-            phone: String(s.phone ?? DEFAULT_SETTINGS.phone),
-            whatsappDisplay: String(s.whatsappDisplay ?? DEFAULT_SETTINGS.whatsappDisplay),
-            whatsappUrl: String(s.whatsappUrl ?? DEFAULT_SETTINGS.whatsappUrl),
-            address: String(s.address ?? DEFAULT_SETTINGS.address),
-            officeHours: String(s.officeHours ?? DEFAULT_SETTINGS.officeHours),
-            facebook: String(s.facebook ?? DEFAULT_SETTINGS.facebook),
-            instagram: String(s.instagram ?? DEFAULT_SETTINGS.instagram),
-            youtube: String(s.youtube ?? DEFAULT_SETTINGS.youtube),
-            pinterest: String(s.pinterest ?? DEFAULT_SETTINGS.pinterest),
-          };
+          nextSettings = normalizeSiteSettings(s as Record<string, unknown>);
         }
 
         if (seoSnap.exists()) {
@@ -2174,7 +2212,7 @@ export function CmsProvider({ children }: { children: ReactNode }) {
             leads: Array.isArray(d.leads) ? (d.leads as unknown as CrmLead[]) : [],
             media: Array.isArray(d.media) ? (d.media as unknown as MediaAsset[]) : prev.media,
             settings: d.settings
-              ? ({ ...DEFAULT_SETTINGS, ...d.settings } as SiteSettings)
+              ? normalizeSiteSettings(d.settings as Record<string, unknown>)
               : prev.settings,
           }));
           if (Array.isArray(d.pages)) setCustomPages(d.pages as unknown as CmsCustomPage[]);
@@ -2510,26 +2548,7 @@ export function CmsProvider({ children }: { children: ReactNode }) {
       if (settingsSnap.exists()) {
         anySeeded = true;
         const s = settingsSnap.data();
-        loadedSettings = {
-          ...DEFAULT_SETTINGS,
-          brandName: String(s.brandName ?? DEFAULT_SETTINGS.brandName),
-          fullName: String(s.fullName ?? DEFAULT_SETTINGS.fullName),
-          domain: String(s.domain ?? DEFAULT_SETTINGS.domain),
-          tagline: String(s.tagline ?? DEFAULT_SETTINGS.tagline),
-          heroEyebrow: String(s.heroEyebrow ?? DEFAULT_SETTINGS.heroEyebrow),
-          heroHeadline: String(s.heroHeadline ?? DEFAULT_SETTINGS.heroHeadline),
-          heroSubheadline: String(s.heroSubheadline ?? DEFAULT_SETTINGS.heroSubheadline),
-          email: String(s.email ?? DEFAULT_SETTINGS.email),
-          phone: String(s.phone ?? DEFAULT_SETTINGS.phone),
-          whatsappDisplay: String(s.whatsappDisplay ?? DEFAULT_SETTINGS.whatsappDisplay),
-          whatsappUrl: String(s.whatsappUrl ?? DEFAULT_SETTINGS.whatsappUrl),
-          address: String(s.address ?? DEFAULT_SETTINGS.address),
-          officeHours: String(s.officeHours ?? DEFAULT_SETTINGS.officeHours),
-          facebook: String(s.facebook ?? DEFAULT_SETTINGS.facebook),
-          instagram: String(s.instagram ?? DEFAULT_SETTINGS.instagram),
-          youtube: String(s.youtube ?? DEFAULT_SETTINGS.youtube),
-          pinterest: String(s.pinterest ?? DEFAULT_SETTINGS.pinterest),
-        };
+        loadedSettings = normalizeSiteSettings(s as Record<string, unknown>);
       }
 
       const loadedAdmins: AdminRecord[] = [];
