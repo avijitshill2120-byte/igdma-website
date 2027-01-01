@@ -260,6 +260,22 @@ export async function listMysqlCollection(
   return rows.map(parseJsonRow);
 }
 
+export async function getMysqlItem(
+  table: MysqlTableName,
+  id: string
+): Promise<Record<string, unknown> | null> {
+  if (!isValidRecordId(id)) {
+    throw new Error('Invalid record ID format.');
+  }
+  const pool = getPool();
+  const [rows] = await pool.execute<RowDataPacket[]>(
+    `SELECT \`id\`, \`payload_json\` FROM \`${table}\` WHERE \`id\` = ? LIMIT 1`,
+    [id]
+  );
+  if (!rows.length) return null;
+  return parseJsonRow(rows[0]);
+}
+
 export async function upsertMysqlItem(
   table: MysqlTableName,
   id: string,
@@ -457,6 +473,82 @@ export async function getPublicSiteDataFromMysql() {
     pageControl: settingsMap.pages ?? null,
     redirects: redirects.filter((r) => r.enabled !== false),
     linkRules: linkRules.filter((r) => r.enabled !== false),
+  };
+}
+
+export async function getAllAdminSiteDataFromMysql() {
+  const [
+    posts,
+    services,
+    caseStudies,
+    pages,
+    popups,
+    leads,
+    subscribers,
+    media,
+    settingsRows,
+    redirects,
+    linkRules,
+    notFoundLogs,
+    pageEvents,
+    activityLogs,
+    admins,
+    aiAgentRuns,
+    aiVersions,
+    clients,
+    deals,
+  ] = await Promise.all([
+    listMysqlCollection('posts', 500),
+    listMysqlCollection('services', 200),
+    listMysqlCollection('case_studies', 200),
+    listMysqlCollection('pages', 200),
+    listMysqlCollection('popups', 100),
+    listMysqlCollection('leads', 500),
+    listMysqlCollection('subscribers', 500),
+    listMysqlCollection('media', 500),
+    listMysqlCollection('settings', 20),
+    listMysqlCollection('redirects', 300),
+    listMysqlCollection('link_rules', 300),
+    listMysqlCollection('not_found_logs', 300),
+    listMysqlCollection('page_events', 500),
+    listMysqlCollection('activity_logs', 300),
+    listMysqlCollection('admins', 100),
+    listMysqlCollection('ai_agent_runs', 200),
+    listMysqlCollection('ai_versions', 100),
+    listMysqlCollection('clients', 300),
+    listMysqlCollection('deals', 300),
+  ]);
+
+  // Never expose settings.aiConfig (contains server-side API keys) to the browser.
+  const settingsMap: Record<string, Record<string, unknown>> = {};
+  settingsRows.forEach((doc) => {
+    const id = typeof doc.id === 'string' ? doc.id : '';
+    if (id && id !== 'aiConfig') settingsMap[id] = doc;
+  });
+
+  return {
+    posts,
+    services,
+    caseStudies,
+    pages,
+    popups,
+    leads,
+    subscribers,
+    media,
+    settings: settingsMap.site ?? null,
+    seo: settingsMap.seo ?? null,
+    integrations: settingsMap.integrations ?? null,
+    pageControl: settingsMap.pages ?? null,
+    redirects,
+    linkRules,
+    notFoundLogs,
+    pageEvents,
+    activityLogs,
+    admins,
+    aiAgentRuns,
+    aiVersions,
+    clients,
+    deals,
   };
 }
 

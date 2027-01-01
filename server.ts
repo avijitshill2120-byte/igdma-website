@@ -9,6 +9,8 @@ import { GoogleGenAI } from '@google/genai';
 import {
   deleteMysqlItem,
   getActiveDbProvider,
+  getAllAdminSiteDataFromMysql,
+  getMysqlItem,
   getMysqlStatus,
   getMysqlTableCounts,
   getPublicSiteDataFromMysql,
@@ -408,6 +410,63 @@ async function saveAiConfigToFirestore(idToken: string, config: StoredAiConfig):
   cachedAiConfig = { ...config, updatedAt: new Date().toISOString() };
 }
 
+function normalizeStoredAiConfig(raw: Record<string, unknown> | null): StoredAiConfig {
+  if (!raw) return { ...DEFAULT_STORED_AI_CONFIG };
+  const scopes = Array.isArray(raw.allowedScopes)
+    ? raw.allowedScopes.filter((s): s is string => typeof s === 'string' && ALL_AI_SCOPES.includes(s))
+    : [];
+  return {
+    defaultModelId: typeof raw.defaultModelId === 'string' && raw.defaultModelId.trim()
+      ? raw.defaultModelId.trim().slice(0, 120)
+      : 'gemini-helium',
+    defaultMode: raw.defaultMode === 'review' ? 'review' : 'autonomous',
+    autoSnapshotBeforeAi: typeof raw.autoSnapshotBeforeAi === 'boolean' ? raw.autoSnapshotBeforeAi : true,
+    maxActionsPerRun: Math.min(12, Math.max(1, Number(raw.maxActionsPerRun || 12))),
+    customInstructions: typeof raw.customInstructions === 'string' ? raw.customInstructions.slice(0, 2000) : '',
+    allowedScopes: scopes.length > 0 ? scopes : [...ALL_AI_SCOPES],
+    geminiApiKey: typeof raw.geminiApiKey === 'string' ? raw.geminiApiKey.slice(0, 512) : '',
+    groqApiKey: typeof raw.groqApiKey === 'string' ? raw.groqApiKey.slice(0, 512) : '',
+    openrouterApiKey: typeof raw.openrouterApiKey === 'string' ? raw.openrouterApiKey.slice(0, 512) : '',
+    ollamaBaseUrl: typeof raw.ollamaBaseUrl === 'string' ? raw.ollamaBaseUrl.slice(0, 512) : '',
+    ollamaModel: typeof raw.ollamaModel === 'string' && raw.ollamaModel.trim()
+      ? raw.ollamaModel.trim().slice(0, 128)
+      : 'llama3.2',
+    updatedBy: typeof raw.updatedBy === 'string' ? raw.updatedBy.slice(0, 180) : '',
+    updatedAt: typeof raw.updatedAt === 'string' ? raw.updatedAt : '',
+  };
+}
+
+async function loadAiConfig(idToken: string): Promise<StoredAiConfig> {
+  if (getActiveDbProvider() === 'mysql') {
+    try {
+      const row = await getMysqlItem('settings', 'aiConfig');
+      if (row) {
+        const parsed = normalizeStoredAiConfig(row);
+        cachedAiConfig = parsed;
+        return parsed;
+      }
+      return cachedAiConfig ?? { ...DEFAULT_STORED_AI_CONFIG };
+    } catch {
+      return cachedAiConfig ?? { ...DEFAULT_STORED_AI_CONFIG };
+    }
+  }
+  return loadAiConfigFromFirestore(idToken);
+}
+
+async function saveAiConfig(idToken: string, config: StoredAiConfig): Promise<'mysql' | 'firestore'> {
+  if (getActiveDbProvider() === 'mysql') {
+    const updatedAt = new Date().toISOString();
+    await upsertMysqlItem('settings', 'aiConfig', {
+      ...config,
+      updatedAt,
+    });
+    cachedAiConfig = { ...config, updatedAt };
+    return 'mysql';
+  }
+  await saveAiConfigToFirestore(idToken, config);
+  return 'firestore';
+}
+
 function resolveProviderCredentials(config: StoredAiConfig) {
   const savedGemini = config.geminiApiKey.trim();
   const envGemini = process.env.GEMINI_API_KEY?.trim() || '';
@@ -496,15 +555,26 @@ function getScopeForActionType(actionType: string): string {
     case 'save_case_study':
     case 'delete_case_study':
     case 'add_media':
+    case 'update_media_seo':
+    case 'delete_media':
       return 'content';
     case 'update_seo_config':
     case 'save_redirect':
+    case 'delete_redirect':
     case 'save_link_rule':
+    case 'delete_link_rule':
+    case 'clear_404_logs':
       return 'seo';
     case 'save_popup':
     case 'delete_popup':
       return 'popups';
     case 'update_lead':
+    case 'delete_lead':
+    case 'delete_subscriber':
+    case 'save_client':
+    case 'delete_client':
+    case 'save_deal':
+    case 'delete_deal':
       return 'crm';
     case 'update_site_settings':
     case 'update_integrations':
@@ -611,10 +681,20 @@ function getAvailableModels(config: StoredAiConfig): FreeModelOption[] {
 function buildAdminAgentSystemPrompt(
   siteContextJson: string,
   customInstructions?: string,
-  allowedScopes?: string[]
+  allowedScopes?: string[],
+  dbMeta?: { provider: 'firebase' | 'mysql'; tableCounts?: Record<string, number> }
 ): string {
+  const dbLine =
+    dbMeta?.provider === 'mysql'
+      ? `ACTIVE DATABASE: cPanel MySQL (Firebase is used strictly for Admin Authentication). Live MySQL table counts: ${JSON.stringify(dbMeta.tableCounts || {})}.`
+      : `ACTIVE DATABASE: Firebase Firestore (cPanel MySQL bridge available when DB_PROVIDER=mysql is enabled in cPanel .env).`;
   return `You are the autonomous Backend Admin AI Agent for IGDMA (International Growth & Digital Marketing Agency, igdma.com).
-You help the site administrator create, edit, publish, reorganize, SEO-optimize, and configure anything across the entire website CMS.
+You help the site administrator create, edit, publish, reorganize, SEO-optimize, and configure anything across the entire website CMS and CRM database.
+${dbLine}
+
+SECURITY BOUNDARY (NON-NEGOTIABLE):
+- You may ONLY operate on CMS/CRM database content, media metadata, SEO rules, redirects, popups, settings, and navigation via the structured JSON actions below.
+- You do NOT have and must NEVER attempt shell commands, .env edits, server source-code edits, database password changes, or raw SQL execution.
 
 You MUST respond with valid JSON matching this exact structure:
 {
@@ -634,21 +714,23 @@ CRITICAL RULES:
 1. If the user asks a pure question (no CMS modification requested), set "actions": [] and answer helpfully in "reply".
 2. When creating or modifying content, produce rich, publication-ready marketing copy, clean kebab-case slugs ("id"), and complete RankMath Pro+ SEO metadata inside "seo" whenever applicable.
 3. For every action, "payloadJson" MUST be a valid JSON string representing an object.
-4. Keep array and string lengths concise and safe for Firestore:
+4. Keep array and string lengths concise and safe for both cPanel MySQL and Firestore:
    - CustomPage: id (kebab-case <=128), title (<=160), navLabel (<=48), eyebrow (<=120), headline (<=200), subheadline (<=600), heroImage (optional URL), sections ([{heading, body}], max 12), ctaLabel (<=60), ctaPath (e.g. "/contact"), status ("published"|"draft"), showInNav (bool), showInFooter (bool), noindex (bool), seo ({metaTitle, metaDescription, focusKeywords (array up to 6), canonicalUrl, schemaType ("WebPage"|"FAQPage"|"HowTo"|"Service"|"Article"), ogTitle, ogDescription, ogImage, twitterCard ("summary_large_image"|"summary"), breadcrumbTitle, pillarContent (bool), faqs ([{question, answer}]), howToSteps ([{name, text}])}).
-   - Built-in Page ("update_built_in_page"): targetId MUST be one of existing built-in page IDs: home, services, solutions, results, insights, tools, pricing, about, careers, contact, blueprint. Payload fields (include only changed ones or full patch): status ("live"|"hidden"|"maintenance"), customTitle, label, showInNav (bool), showInFooter (bool), navOrder (number), noindex (bool), maintenanceMessage, seo (EntitySeo object).
+   - Built-in Page ("update_built_in_page"): targetId MUST be one of existing built-in page IDs: home, services, solutions, results, insights, tools, pricing, about, careers, contact, blueprint. Payload fields: status ("live"|"hidden"|"maintenance"), customTitle, label, showInNav (bool), showInFooter (bool), navOrder (number), noindex (bool), maintenanceMessage, seo (EntitySeo object).
    - Homepage Blocks ("update_homepage_blocks"): heroMetrics ([{value, label, context}]), clientBrands (string[]), testimonials ([{quote, author, role, company}]).
-   - Blog Post ("save_post"): id, title, category ("Technical SEO"|"AI Search & GEO"|"Content Strategy"|"Paid Acquisition"|"Analytics"), publishedDate (e.g. "Dec 30, 2026"), readTime (e.g. "6 min read"), featured (bool), editorsPick (bool), deck, excerpt, author ("IGDMA Editorial Team"), authorRole ("SEO Strategy Desk"), authorLocation ("Global"), image (optional existing media URL), quickSummary (string[]), keyStat ({value, label, context}), pullQuote ({text, attribution}), sections ([{heading, paragraphs: string[], bullets?: string[]}]), checklist (string[]), topics (string[]), status ("published"|"draft"), seo (EntitySeo with schemaType "BlogPosting"|"HowTo"|"Article").
-   - Service ("save_service"): id, index (e.g. "12"), category ("seo"|"paid"|"content"|"social"|"analytics"|"web"), categoryLabel, title, shortDescription, fullDescription, whoItsFor, flagship (bool), metaNote, deliverables (string[]), processSteps (string[]), stack (string[]), timeline, typicalOutcome, faq ({question, answer}), enabled (bool), seo (EntitySeo with schemaType "Service").
+   - Blog Post ("save_post"): id, title, category ("Technical SEO"|"AI Search & GEO"|"Content Strategy"|"Paid Acquisition"|"Analytics"), publishedDate, readTime, featured (bool), editorsPick (bool), deck, excerpt, author, authorRole, authorLocation, image (optional existing media URL), quickSummary (string[]), keyStat ({value, label, context}), pullQuote ({text, attribution}), sections ([{heading, paragraphs: string[], bullets?: string[]}]), checklist (string[]), topics (string[]), status ("published"|"draft"), seo (EntitySeo with schemaType "BlogPosting"|"HowTo"|"Article").
+   - Service ("save_service"): id, index, category ("seo"|"paid"|"content"|"social"|"analytics"|"web"), categoryLabel, title, shortDescription, fullDescription, whoItsFor, flagship (bool), metaNote, deliverables (string[]), processSteps (string[]), stack (string[]), timeline, typicalOutcome, faq ({question, answer}), enabled (bool), seo (EntitySeo with schemaType "Service").
    - Case Study ("save_case_study"): id, client, industry, category ("ecommerce"|"saas"|"healthcare"|"paid"), timeframe, headline, challenge, strategy, summary, metricPrimary, metricPrimaryLabel, metricSecondary, metricSecondaryLabel, servicesUsed (string[]), featured (bool), enabled (bool).
    - Popup ("save_popup"): id, name, enabled (bool), priority (0-100), layout ("center_modal"|"bottom_right"|"bottom_left"|"top_banner"), theme ("light"|"blue_accent"|"dark_slate"), eyebrow, headline, description, bullets (string[]), ctaLabel, ctaPath, dismissLabel, includeLeadForm (bool), leadFormMode ("none"|"email_only"|"audit_mini"), successMessage, showCloseButton (bool), backdropBlur (bool), triggerType ("delay"|"scroll"|"exit_intent"|"immediate"), triggerDelaySeconds (0-300), triggerScrollPercent (5-100), targetScope ("all"|"specific"), targetPaths (string[]), excludePaths (string[]), deviceTarget ("all"|"desktop"|"mobile"), frequency ("once_per_session"|"once_per_day"|"once_per_week"|"every_visit").
    - Site Settings ("update_site_settings"): any partial fields of brandName, fullName, domain, tagline, heroEyebrow, heroHeadline, heroSubheadline, email, phone, whatsappDisplay, whatsappUrl, address, officeHours, facebook, instagram, youtube, pinterest.
    - Global SEO ("update_seo_config"): partial fields of titleSeparator, homeTitle, homeDescription, postTitleTemplate, serviceTitleTemplate, orgName, orgType, brandEntityBio, aiCrawlersPolicy ("allowAll"|"allowSearchOnly"|"restrictTraining"), enableLlmsTxt (bool), enable404Monitor (bool), enableClientRedirects (bool), autoInternalLinking (bool).
-   - Redirect ("save_redirect"): id, sourcePath (starts with "/"), targetUrl, code ("301"|"302"|"307"|"410"|"451"), matchType ("exact"|"prefix"|"regex"), enabled (bool), notes.
-   - Link Rule ("save_link_rule"): id, keyword, targetPath, titleAttr, maxPerPage (1-10), nofollow (bool), openInNewTab (bool), enabled (bool).
+   - Redirect ("save_redirect" / "delete_redirect"): id, sourcePath (starts with "/"), targetUrl, code ("301"|"302"|"307"|"410"|"451"), matchType ("exact"|"prefix"|"regex"), enabled (bool), notes.
+   - Link Rule ("save_link_rule" / "delete_link_rule"): id, keyword, targetPath, titleAttr, maxPerPage (1-10), nofollow (bool), openInNewTab (bool), enabled (bool).
+   - Clear 404 Logs ("clear_404_logs"): payloadJson {}.
    - Integrations & Site Chrome ("update_integrations"): announcementEnabled (bool), announcementText, announcementCtaLabel, announcementCtaPath, headerCtaLabel, headerCtaPath, footerNewsletterHeading, maintenanceNoticeEnabled (bool), maintenanceNoticeText, enableFirstPartyAnalytics (bool), ga4MeasurementId, gtmContainerId, googleAdsConversionId, clarityProjectId.
-   - Add Media ("add_media"): payloadJson {"label": "...", "url": "https://...", "category": "Uploads|Blog|Pages|Services"}.
-   - Update CRM Lead ("update_lead"): targetId must match an existing lead ID; payloadJson {"status": "New|Contacted|Proposal|Won|Closed", "internalNotes": "...", "budget": "..."}.
+   - Media ("add_media", "update_media_seo", "delete_media"): add_media {"label", "url", "category", "altText", "titleText", "caption"}; update_media_seo requires targetId matching existing media ID and accepts {"altText", "titleText", "caption", "description", "label", "category"}; delete_media removes media asset by targetId.
+   - CRM Leads & Subscribers ("update_lead", "delete_lead", "delete_subscriber"): targetId matches existing lead/subscriber ID; update_lead accepts {"status": "New|Contacted|Proposal|Won|Closed", "internalNotes", "budget"}.
+   - CRM Clients & Deals ("save_client", "delete_client", "save_deal", "delete_deal"): save_client {"id", "name", "email", "company", "status", "notes"}; save_deal {"id", "title", "stage", "value", "clientId", "notes"}.
    - Delete actions ("delete_custom_page", "delete_post", "delete_service", "delete_case_study", "delete_popup"): targetId must match an existing ID and payloadJson can be {"id":"<targetId>"}.
    - Navigate ("navigate_to"): payloadJson {"adminTab":"pages|posts|services|caseStudies|popups|seo|settings|integrations|leads|media|analytics|team|activity", "publicPath":"/p/..."}.
 
@@ -1293,6 +1375,25 @@ async function startServer() {
 
   app.use(express.json({ limit: '512kb' }));
 
+  // Safe public runtime descriptor (zero secrets)
+  app.get('/api/public/runtime-config', async (_req, res) => {
+    const dbProvider = getActiveDbProvider();
+    if (dbProvider === 'mysql') {
+      const status = await getMysqlStatus().catch(() => ({ connected: false }));
+      res.json({
+        dbProvider,
+        authProvider: 'firebase',
+        mysqlConnected: status.connected,
+      });
+      return;
+    }
+    res.json({
+      dbProvider: 'firebase',
+      authProvider: 'firebase',
+      mysqlConnected: false,
+    });
+  });
+
   // Public site-data read endpoint for MySQL mode (zero Firebase DB needed when DB_PROVIDER=mysql)
   app.get('/api/public/site-data', async (_req, res) => {
     if (getActiveDbProvider() !== 'mysql') {
@@ -1437,12 +1538,19 @@ async function startServer() {
         host: webhookHost,
         hasSecret: Boolean((process.env.CRM_WEBHOOK_SECRET || '').trim()),
       },
-      ai: {
-        geminiConfigured: Boolean((process.env.GEMINI_API_KEY || '').trim()),
-        groqConfigured: Boolean((process.env.GROQ_API_KEY || '').trim()),
-        openrouterConfigured: Boolean((process.env.OPENROUTER_API_KEY || '').trim()),
-        ollamaConfigured: Boolean((process.env.OLLAMA_BASE_URL || '').trim()),
-      },
+      ai: await (async () => {
+        const aiCfg = await loadAiConfig(_req.adminUser!.idToken).catch(() => null);
+        const creds = aiCfg ? resolveProviderCredentials(aiCfg) : null;
+        return {
+          storage: getActiveDbProvider() === 'mysql' ? 'mysql' : 'firestore',
+          geminiConfigured: Boolean(creds?.geminiKey || (process.env.GEMINI_API_KEY || '').trim()),
+          groqConfigured: Boolean(creds?.groqKey || (process.env.GROQ_API_KEY || '').trim()),
+          openrouterConfigured: Boolean(
+            creds?.openrouterKey || (process.env.OPENROUTER_API_KEY || '').trim()
+          ),
+          ollamaConfigured: Boolean(creds?.ollamaUrl || (process.env.OLLAMA_BASE_URL || '').trim()),
+        };
+      })(),
       build: {
         distPresent: fs.existsSync(distIndex),
       },
@@ -1504,7 +1612,33 @@ async function startServer() {
     }
   });
 
-  // Full parameterized admin MySQL CRUD API (allowlisted tables only)
+  // Full admin MySQL bootstrap (returns all 19 tables, strictly excluding settings.aiConfig secrets)
+  app.get('/api/admin/bootstrap', verifyAdminMiddleware, async (_req: AuthenticatedRequest, res) => {
+    const provider = getActiveDbProvider();
+    if (provider !== 'mysql') {
+      res.json({ provider: 'firebase', mysqlConnected: false, data: null });
+      return;
+    }
+    try {
+      const status = await getMysqlStatus();
+      if (!status.connected) {
+        res.status(503).json({
+          provider: 'mysql',
+          mysqlConnected: false,
+          error: status.error || 'cPanel MySQL is not reachable.',
+        });
+        return;
+      }
+      const data = await getAllAdminSiteDataFromMysql();
+      res.json({ provider: 'mysql', mysqlConnected: true, data });
+    } catch (error) {
+      res.status(500).json({
+        error: error instanceof Error ? error.message : 'Could not load MySQL admin data.',
+      });
+    }
+  });
+
+  // Full parameterized admin MySQL CRUD API (allowlisted tables only; protects settings/aiConfig secrets)
   app.get('/api/admin/data/:collection', verifyAdminMiddleware, async (req: AuthenticatedRequest, res) => {
     const table = resolveAllowedTable(String(req.params.collection || ''));
     if (!table) {
@@ -1513,7 +1647,11 @@ async function startServer() {
     }
     try {
       const items = await listMysqlCollection(table, 250);
-      res.json({ table, items });
+      const safeItems =
+        table === 'settings'
+          ? items.filter((row) => String(row.id || '') !== 'aiConfig')
+          : items;
+      res.json({ table, items: safeItems });
     } catch (error) {
       res.status(500).json({
         error: error instanceof Error ? error.message : 'Could not read table rows.',
@@ -1526,6 +1664,10 @@ async function startServer() {
     const id = String(req.params.id || '').trim();
     if (!table || !isValidRecordId(id)) {
       res.status(400).json({ error: 'Invalid collection or record ID.' });
+      return;
+    }
+    if (table === 'settings' && id === 'aiConfig') {
+      res.status(403).json({ error: 'Use /api/admin-agent/config to manage AI keys and settings.' });
       return;
     }
     const payload =
@@ -1553,6 +1695,10 @@ async function startServer() {
       res.status(400).json({ error: 'Invalid collection or record ID.' });
       return;
     }
+    if (table === 'settings' && id === 'aiConfig') {
+      res.status(403).json({ error: 'Use /api/admin-agent/config to manage AI keys and settings.' });
+      return;
+    }
     try {
       const deleted = await deleteMysqlItem(table, id);
       res.json({ ok: true, deleted, table, id });
@@ -1564,8 +1710,9 @@ async function startServer() {
   });
 
   app.get('/api/admin-agent/models', verifyAdminMiddleware, async (req: AuthenticatedRequest, res) => {
-    const config = await loadAiConfigFromFirestore(req.adminUser!.idToken);
+    const config = await loadAiConfig(req.adminUser!.idToken);
     const models = getAvailableModels(config);
+    const dbProvider = getActiveDbProvider();
     res.json({
       models,
       defaultModelId: config.defaultModelId || 'gemini-helium',
@@ -1573,15 +1720,20 @@ async function startServer() {
       autoSnapshotBeforeAi: config.autoSnapshotBeforeAi,
       aiRole: req.adminUser!.aiRole,
       aiPermissions: req.adminUser!.aiPermissions,
+      dbProvider,
+      aiConfigStorage: dbProvider === 'mysql' ? 'mysql' : 'firestore',
     });
   });
 
   app.get('/api/admin-agent/config', verifyAdminMiddleware, async (req: AuthenticatedRequest, res) => {
-    const config = await loadAiConfigFromFirestore(req.adminUser!.idToken);
+    const config = await loadAiConfig(req.adminUser!.idToken);
+    const dbProvider = getActiveDbProvider();
     res.json({
       config: toPublicAiConfigResponse(config),
       aiRole: req.adminUser!.aiRole,
       aiPermissions: req.adminUser!.aiPermissions,
+      dbProvider,
+      aiConfigStorage: dbProvider === 'mysql' ? 'mysql' : 'firestore',
     });
   });
 
@@ -1594,7 +1746,7 @@ async function startServer() {
         return;
       }
 
-      const existing = await loadAiConfigFromFirestore(req.adminUser.idToken);
+      const existing = await loadAiConfig(req.adminUser.idToken);
       const body = (req.body && typeof req.body === 'object' ? req.body : {}) as Record<
         string,
         unknown
@@ -1664,11 +1816,12 @@ async function startServer() {
         updatedAt: new Date().toISOString(),
       };
 
-      await saveAiConfigToFirestore(req.adminUser.idToken, nextConfig);
+      const storedIn = await saveAiConfig(req.adminUser.idToken, nextConfig);
 
       res.json({
         config: toPublicAiConfigResponse(nextConfig),
         models: getAvailableModels(nextConfig),
+        aiConfigStorage: storedIn,
       });
     } catch (error) {
       const errObj = error as { statusCode?: number; message?: string };
@@ -1685,7 +1838,7 @@ async function startServer() {
         unknown
       >;
       const provider = typeof body.provider === 'string' ? body.provider : 'gemini';
-      const config = await loadAiConfigFromFirestore(req.adminUser!.idToken);
+      const config = await loadAiConfig(req.adminUser!.idToken);
       const creds = resolveProviderCredentials(config);
 
       if (provider === 'gemini') {
@@ -1786,7 +1939,7 @@ async function startServer() {
         return;
       }
 
-      const config = await loadAiConfigFromFirestore(req.adminUser.idToken);
+      const config = await loadAiConfig(req.adminUser.idToken);
       const creds = resolveProviderCredentials(config);
 
       const body = req.body as Record<string, unknown> | undefined;
@@ -1837,11 +1990,17 @@ async function startServer() {
         body?.siteContext && typeof body.siteContext === 'object' && !Array.isArray(body.siteContext)
           ? body.siteContext
           : {};
+      const dbProvider = getActiveDbProvider();
+      let liveTableCounts: Record<string, number> | undefined;
+      if (dbProvider === 'mysql') {
+        liveTableCounts = await getMysqlTableCounts().catch(() => undefined);
+      }
       const siteContextJson = JSON.stringify(contextObj).slice(0, 28000);
       const systemInstruction = buildAdminAgentSystemPrompt(
         siteContextJson,
         config.customInstructions,
-        effectiveScopes
+        effectiveScopes,
+        { provider: dbProvider, tableCounts: liveTableCounts }
       );
 
       const plan =
@@ -1870,6 +2029,7 @@ async function startServer() {
         modelLabel: selectedModel.label,
         reply: plan.reply,
         actions: scopedActions,
+        dbProvider,
       });
     } catch (error) {
       const errObj = error as { statusCode?: number; status?: number; message?: string };

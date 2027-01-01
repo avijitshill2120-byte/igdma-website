@@ -32,6 +32,7 @@ export interface ProductionDiagnostics {
     hasSecret: boolean;
   };
   ai: {
+    storage?: 'mysql' | 'firestore';
     geminiConfigured: boolean;
     groqConfigured: boolean;
     openrouterConfigured: boolean;
@@ -45,6 +46,37 @@ export interface ProductionDiagnostics {
     rateLimitingActive: boolean;
     firebaseAuthEnforced: boolean;
   };
+}
+
+export interface RuntimeDbConfig {
+  dbProvider: 'firebase' | 'mysql';
+  authProvider: 'firebase';
+  mysqlConnected: boolean;
+}
+
+export interface MysqlSiteBootstrapData {
+  posts: Array<Record<string, unknown>>;
+  services: Array<Record<string, unknown>>;
+  caseStudies: Array<Record<string, unknown>>;
+  pages: Array<Record<string, unknown>>;
+  popups: Array<Record<string, unknown>>;
+  leads?: Array<Record<string, unknown>>;
+  subscribers?: Array<Record<string, unknown>>;
+  media?: Array<Record<string, unknown>>;
+  settings: Record<string, unknown> | null;
+  seo: Record<string, unknown> | null;
+  integrations: Record<string, unknown> | null;
+  pageControl: Record<string, unknown> | null;
+  redirects: Array<Record<string, unknown>>;
+  linkRules: Array<Record<string, unknown>>;
+  notFoundLogs?: Array<Record<string, unknown>>;
+  pageEvents?: Array<Record<string, unknown>>;
+  activityLogs?: Array<Record<string, unknown>>;
+  admins?: Array<Record<string, unknown>>;
+  aiAgentRuns?: Array<Record<string, unknown>>;
+  aiVersions?: Array<Record<string, unknown>>;
+  clients?: Array<Record<string, unknown>>;
+  deals?: Array<Record<string, unknown>>;
 }
 
 async function getAuthHeaders(contentType?: string): Promise<Record<string, string>> {
@@ -72,6 +104,45 @@ async function readJsonOrError<T>(res: Response, fallbackMsg: string): Promise<T
     throw new Error(errMsg || `${fallbackMsg} (HTTP ${res.status}).`);
   }
   return parsed as T;
+}
+
+export async function fetchRuntimeConfig(): Promise<RuntimeDbConfig> {
+  const res = await fetch('/api/public/runtime-config');
+  return readJsonOrError<RuntimeDbConfig>(res, 'Could not load runtime configuration');
+}
+
+export async function fetchPublicSiteData(): Promise<MysqlSiteBootstrapData & { provider: 'firebase' | 'mysql' }> {
+  const res = await fetch('/api/public/site-data');
+  return readJsonOrError(res, 'Could not load public site data');
+}
+
+export async function fetchAdminBootstrap(): Promise<{
+  provider: 'firebase' | 'mysql';
+  mysqlConnected: boolean;
+  data: MysqlSiteBootstrapData | null;
+}> {
+  const res = await fetch('/api/admin/bootstrap', {
+    headers: await getAuthHeaders(),
+  });
+  return readJsonOrError(res, 'Could not load admin database bootstrap');
+}
+
+export async function submitPublicLead(payload: Record<string, unknown>): Promise<{ ok: boolean; id: string }> {
+  const res = await fetch('/api/public/leads', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+  return readJsonOrError(res, 'Could not submit inquiry');
+}
+
+export async function submitPublicSubscriber(email: string, source = 'footer'): Promise<{ ok: boolean; id: string }> {
+  const res = await fetch('/api/public/subscribers', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ email, source }),
+  });
+  return readJsonOrError(res, 'Could not save subscription');
 }
 
 export async function fetchProductionDiagnostics(): Promise<ProductionDiagnostics> {

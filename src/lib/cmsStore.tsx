@@ -82,6 +82,15 @@ import {
   optimizeImageForWeb,
   slugifyImageFileName,
 } from './imageSeo';
+import {
+  deleteMysqlCollectionRow,
+  fetchAdminBootstrap,
+  fetchPublicSiteData,
+  fetchRuntimeConfig,
+  submitPublicLead,
+  submitPublicSubscriber,
+  upsertMysqlCollectionRow,
+} from './mysqlClient';
 
 export type PostStatus = 'published' | 'draft';
 
@@ -1313,6 +1322,8 @@ interface CmsContextValue {
   firestoreLoading: boolean;
   adminDataLoading: boolean;
   firestoreSeeded: boolean;
+  dbProvider: 'firebase' | 'mysql';
+  mysqlConnected: boolean;
   signInWithGoogle: () => Promise<void>;
   signInWithEmailPassword: (email: string, password: string) => Promise<void>;
   registerWithEmailPassword: (email: string, password: string) => Promise<{ verificationSent: boolean }>;
@@ -1473,6 +1484,28 @@ interface CmsContextValue {
   resetToDefaults: () => Promise<void>;
 }
 
+let activeDbProviderMode: 'firebase' | 'mysql' = 'firebase';
+
+function stripFirestoreSentinels(value: unknown, nowIso = new Date().toISOString()): unknown {
+  if (value === null || value === undefined) return value;
+  if (value instanceof Timestamp) return value.toDate().toISOString();
+  if (Array.isArray(value)) return value.map((item) => stripFirestoreSentinels(item, nowIso));
+  if (typeof value === 'object') {
+    const obj = value as Record<string, unknown>;
+    // FieldValue sentinels (serverTimestamp / deleteField) carry internal _methodName
+    if (typeof obj._methodName === 'string') {
+      return obj._methodName === 'deleteField' ? undefined : nowIso;
+    }
+    const clean: Record<string, unknown> = {};
+    for (const [k, v] of Object.entries(obj)) {
+      const sanitized = stripFirestoreSentinels(v, nowIso);
+      if (sanitized !== undefined) clean[k] = sanitized;
+    }
+    return clean;
+  }
+  return value;
+}
+
 async function upsertFirestoreDoc(
   docRef: DocumentReference<DocumentData>,
   createdAtCache: Map<string, Timestamp>,
@@ -1480,6 +1513,14 @@ async function upsertFirestoreDoc(
   buildCreatePayload: () => Record<string, unknown>,
   buildUpdatePayload: () => Record<string, unknown>
 ): Promise<{ isExisting: boolean; createdAt?: Timestamp }> {
+  if (activeDbProviderMode === 'mysql') {
+    const collectionName = docRef.parent.id;
+    const rawPayload = buildCreatePayload();
+    const cleanPayload = stripFirestoreSentinels(rawPayload) as Record<string, unknown>;
+    await upsertMysqlCollectionRow(collectionName, cleanId, { ...cleanPayload, id: cleanId });
+    return { isExisting: createdAtCache.has(cleanId) };
+  }
+
   let cachedCreated = createdAtCache.get(cleanId);
   let existsOnServer = Boolean(cachedCreated);
   let hasServerCreatedAt = Boolean(cachedCreated);
@@ -1533,6 +1574,13 @@ async function patchFirestoreDocField(
   buildCreatePayload: () => Record<string, unknown>,
   buildFullUpdatePayload: () => Record<string, unknown>
 ): Promise<void> {
+  if (activeDbProviderMode === 'mysql') {
+    const collectionName = docRef.parent.id;
+    const rawPayload = { ...buildFullUpdatePayload(), ...partialFields };
+    const cleanPayload = stripFirestoreSentinels(rawPayload) as Record<string, unknown>;
+    await upsertMysqlCollectionRow(collectionName, cleanId, { ...cleanPayload, id: cleanId });
+    return;
+  }
   let hasServerCreatedAt = createdAtCache.has(cleanId);
   if (!hasServerCreatedAt) {
     const snap = await getDoc(docRef);
@@ -1601,6 +1649,8 @@ export function CmsProvider({ children }: { children: ReactNode }) {
   const [firestoreLoading, setFirestoreLoading] = useState(true);
   const [adminDataLoading, setAdminDataLoading] = useState(false);
   const [firestoreSeeded, setFirestoreSeeded] = useState(false);
+  const [dbProvider, setDbProvider] = useState<'firebase' | 'mysql'>('firebase');
+  const [mysqlConnected, setMysqlConnected] = useState(false);
 
   // Preserve original Firestore Timestamp createdAt values for updates
   const postCreatedAtRef = useRef<Map<string, Timestamp>>(new Map());
@@ -1627,6 +1677,14 @@ export function CmsProvider({ children }: { children: ReactNode }) {
         createdAt: new Date().toISOString(),
       };
       setActivityLogs((prev) => [entry, ...prev].slice(0, 150));
+      if (activeDbProviderMode === 'mysql') {
+        void upsertMysqlCollectionRow('activityLogs', logId, entry as unknown as Record<string, unknown>).catch(
+          () => {
+            // Non-blocking audit log write
+          }
+        );
+        return;
+      }
       void setDoc(doc(db, 'activityLogs', logId), {
         actorUid: entry.actorUid,
         actorEmail: entry.actorEmail,
@@ -1736,6 +1794,65 @@ export function CmsProvider({ children }: { children: ReactNode }) {
       setFirestoreLoading(true);
       const fallback = buildDefaultState();
       try {
+        // Detect active server DB mode before querying (keeps DB_PROVIDER=firebase default safe)
+        const runtimeCfg = await fetchRuntimeConfig().catch(() => ({
+          dbProvider: 'firebase' as const,
+          authProvider: 'firebase' as const,
+          mysqlConnected: false,
+        }));
+        if (!active) return;
+        activeDbProviderMode = runtimeCfg.dbProvider;
+        setDbProvider(runtimeCfg.dbProvider);
+        setMysqlConnected(Boolean(runtimeCfg.mysqlConnected));
+
+        if (runtimeCfg.dbProvider === 'mysql') {
+          const mysqlPublic = await fetchPublicSiteData();
+          if (!active) return;
+          setState((prev) => ({
+            ...prev,
+            posts:
+              Array.isArray(mysqlPublic.posts) && mysqlPublic.posts.length > 0
+                ? (mysqlPublic.posts as unknown as CmsPost[])
+                : fallback.posts,
+            services:
+              Array.isArray(mysqlPublic.services) && mysqlPublic.services.length > 0
+                ? (mysqlPublic.services as unknown as CmsService[])
+                : fallback.services,
+            caseStudies:
+              Array.isArray(mysqlPublic.caseStudies) && mysqlPublic.caseStudies.length > 0
+                ? (mysqlPublic.caseStudies as unknown as CmsCaseStudy[])
+                : fallback.caseStudies,
+            settings: mysqlPublic.settings
+              ? ({ ...DEFAULT_SETTINGS, ...mysqlPublic.settings } as SiteSettings)
+              : fallback.settings,
+          }));
+          if (Array.isArray(mysqlPublic.pages)) {
+            setCustomPages(mysqlPublic.pages as unknown as CmsCustomPage[]);
+          }
+          if (Array.isArray(mysqlPublic.popups)) {
+            setPopups(mysqlPublic.popups as unknown as CmsPopup[]);
+          }
+          if (mysqlPublic.seo) {
+            setSeoConfig({ ...DEFAULT_GLOBAL_SEO, ...(mysqlPublic.seo as Partial<GlobalSeoConfig>) });
+          }
+          if (mysqlPublic.integrations) {
+            setIntegrations({ ...DEFAULT_INTEGRATIONS, ...mysqlPublic.integrations } as IntegrationsConfig);
+          }
+          if (mysqlPublic.pageControl) {
+            setPageControl(mergePageControlConfig(mysqlPublic.pageControl as Partial<PageControlConfig>));
+          }
+          if (Array.isArray(mysqlPublic.redirects)) {
+            setRedirects(mysqlPublic.redirects as unknown as SeoRedirect[]);
+          }
+          if (Array.isArray(mysqlPublic.linkRules)) {
+            setLinkRules(mysqlPublic.linkRules as unknown as InternalLinkRule[]);
+          }
+          setFirestoreSeeded(true);
+          setStorageError(null);
+          setFirestoreLoading(false);
+          return;
+        }
+
         const [
           postsSnap,
           servicesSnap,
@@ -2036,6 +2153,52 @@ export function CmsProvider({ children }: { children: ReactNode }) {
     setAdminDataLoading(true);
     try {
       await auth.currentUser.getIdToken();
+      if (activeDbProviderMode === 'mysql') {
+        const boot = await fetchAdminBootstrap();
+        if (boot.data) {
+          const d = boot.data;
+          setMysqlConnected(Boolean(boot.mysqlConnected));
+          setState((prev) => ({
+            posts:
+              Array.isArray(d.posts) && d.posts.length > 0
+                ? (d.posts as unknown as CmsPost[])
+                : prev.posts,
+            services:
+              Array.isArray(d.services) && d.services.length > 0
+                ? (d.services as unknown as CmsService[])
+                : prev.services,
+            caseStudies:
+              Array.isArray(d.caseStudies) && d.caseStudies.length > 0
+                ? (d.caseStudies as unknown as CmsCaseStudy[])
+                : prev.caseStudies,
+            leads: Array.isArray(d.leads) ? (d.leads as unknown as CrmLead[]) : [],
+            media: Array.isArray(d.media) ? (d.media as unknown as MediaAsset[]) : prev.media,
+            settings: d.settings
+              ? ({ ...DEFAULT_SETTINGS, ...d.settings } as SiteSettings)
+              : prev.settings,
+          }));
+          if (Array.isArray(d.pages)) setCustomPages(d.pages as unknown as CmsCustomPage[]);
+          if (Array.isArray(d.popups)) setPopups(d.popups as unknown as CmsPopup[]);
+          if (Array.isArray(d.subscribers)) setSubscribers(d.subscribers as unknown as CrmSubscriber[]);
+          if (d.seo) setSeoConfig({ ...DEFAULT_GLOBAL_SEO, ...(d.seo as Partial<GlobalSeoConfig>) });
+          if (d.integrations) {
+            setIntegrations({ ...DEFAULT_INTEGRATIONS, ...d.integrations } as IntegrationsConfig);
+          }
+          if (d.pageControl) {
+            setPageControl(mergePageControlConfig(d.pageControl as Partial<PageControlConfig>));
+          }
+          if (Array.isArray(d.redirects)) setRedirects(d.redirects as unknown as SeoRedirect[]);
+          if (Array.isArray(d.linkRules)) setLinkRules(d.linkRules as unknown as InternalLinkRule[]);
+          if (Array.isArray(d.notFoundLogs)) setNotFoundLogs(d.notFoundLogs as unknown as NotFoundLog[]);
+          if (Array.isArray(d.pageEvents)) setPageEvents(d.pageEvents as unknown as PageEvent[]);
+          if (Array.isArray(d.activityLogs)) setActivityLogs(d.activityLogs as unknown as ActivityLog[]);
+          if (Array.isArray(d.aiAgentRuns)) setAiAgentRuns(d.aiAgentRuns as unknown as AiAgentRun[]);
+          if (Array.isArray(d.aiVersions)) setAiVersions(d.aiVersions as unknown as AiVersion[]);
+          setFirestoreSeeded(true);
+          setStorageError(null);
+          return;
+        }
+      }
       const tag = async <T,>(path: string, run: () => Promise<T>): Promise<T> => {
         const delays = [350, 750, 1250];
         let lastErr: unknown;
@@ -2586,7 +2749,7 @@ export function CmsProvider({ children }: { children: ReactNode }) {
 
   // Real-time sync for shared CRM collections (/leads and /subscribers) across igdma.com & CRM subdomain
   useEffect(() => {
-    if (!authReady || !user || !isAdmin) return;
+    if (!authReady || !user || !isAdmin || dbProvider === 'mysql') return;
 
     const leadsQuery = query(collection(db, 'leads'), limit(100));
     const subscribersQuery = query(collection(db, 'subscribers'), limit(200));
@@ -2954,7 +3117,11 @@ export function CmsProvider({ children }: { children: ReactNode }) {
   const deletePost = useCallback(async (postId: string) => {
     const path = `posts/${postId}`;
     try {
-      await deleteDoc(doc(db, 'posts', postId));
+      if (activeDbProviderMode === 'mysql') {
+        await deleteMysqlCollectionRow('posts', postId);
+      } else {
+        await deleteDoc(doc(db, 'posts', postId));
+      }
       postCreatedAtRef.current.delete(postId);
       setState((prev) => ({
         ...prev,
@@ -3120,7 +3287,11 @@ export function CmsProvider({ children }: { children: ReactNode }) {
   const deleteService = useCallback(async (serviceId: string) => {
     const path = `services/${serviceId}`;
     try {
-      await deleteDoc(doc(db, 'services', serviceId));
+      if (activeDbProviderMode === 'mysql') {
+        await deleteMysqlCollectionRow('services', serviceId);
+      } else {
+        await deleteDoc(doc(db, 'services', serviceId));
+      }
       serviceCreatedAtRef.current.delete(serviceId);
       setState((prev) => ({
         ...prev,
@@ -3207,7 +3378,11 @@ export function CmsProvider({ children }: { children: ReactNode }) {
     async (studyId: string) => {
       const path = `caseStudies/${studyId}`;
       try {
-        await deleteDoc(doc(db, 'caseStudies', studyId));
+        if (activeDbProviderMode === 'mysql') {
+          await deleteMysqlCollectionRow('caseStudies', studyId);
+        } else {
+          await deleteDoc(doc(db, 'caseStudies', studyId));
+        }
         caseStudyCreatedAtRef.current.delete(studyId);
         setState((prev) => ({
           ...prev,
@@ -3286,7 +3461,14 @@ export function CmsProvider({ children }: { children: ReactNode }) {
     async (patch: Partial<PageControlConfig>) => {
       const next = mergePageControlConfig({ ...pageControl, ...patch });
       try {
-        await setDoc(doc(db, 'settings', 'pages'), cleanPagesConfigPayload(next));
+        if (activeDbProviderMode === 'mysql') {
+          await upsertMysqlCollectionRow('settings', 'pages', {
+            ...(stripFirestoreSentinels(cleanPagesConfigPayload(next)) as Record<string, unknown>),
+            id: 'pages',
+          });
+        } else {
+          await setDoc(doc(db, 'settings', 'pages'), cleanPagesConfigPayload(next));
+        }
         setPageControl(next);
         setStorageError(null);
         recordActivity('pages.config', 'Navigation & Page Control', 'Updated page visibility, nav & homepage blocks');
@@ -3342,7 +3524,11 @@ export function CmsProvider({ children }: { children: ReactNode }) {
   const deleteCustomPage = useCallback(
     async (pageId: string) => {
       try {
-        await deleteDoc(doc(db, 'pages', pageId));
+        if (activeDbProviderMode === 'mysql') {
+          await deleteMysqlCollectionRow('pages', pageId);
+        } else {
+          await deleteDoc(doc(db, 'pages', pageId));
+        }
         customPageCreatedAtRef.current.delete(pageId);
         setCustomPages((prev) => prev.filter((p) => p.id !== pageId));
         setStorageError(null);
@@ -3501,7 +3687,11 @@ export function CmsProvider({ children }: { children: ReactNode }) {
   const deletePopup = useCallback(
     async (popupId: string) => {
       try {
-        await deleteDoc(doc(db, 'popups', popupId));
+        if (activeDbProviderMode === 'mysql') {
+          await deleteMysqlCollectionRow('popups', popupId);
+        } else {
+          await deleteDoc(doc(db, 'popups', popupId));
+        }
         popupCreatedAtRef.current.delete(popupId);
         setPopups((prev) => prev.filter((p) => p.id !== popupId));
         setStorageError(null);
@@ -3552,9 +3742,15 @@ export function CmsProvider({ children }: { children: ReactNode }) {
         createdAt: serverTimestamp(),
       };
       try {
-        await setDoc(doc(db, 'subscribers', subId), payload);
+        let finalId = subId;
+        if (activeDbProviderMode === 'mysql') {
+          const res = await submitPublicSubscriber(payload.email, payload.source);
+          if (res.id) finalId = res.id;
+        } else {
+          await setDoc(doc(db, 'subscribers', subId), payload);
+        }
         const created: CrmSubscriber = {
-          id: subId,
+          id: finalId,
           email: payload.email,
           source: payload.source,
           pagePath: payload.pagePath,
@@ -3574,7 +3770,11 @@ export function CmsProvider({ children }: { children: ReactNode }) {
   const deleteSubscriber = useCallback(
     async (subId: string) => {
       try {
-        await deleteDoc(doc(db, 'subscribers', subId));
+        if (activeDbProviderMode === 'mysql') {
+          await deleteMysqlCollectionRow('subscribers', subId);
+        } else {
+          await deleteDoc(doc(db, 'subscribers', subId));
+        }
         setSubscribers((prev) => prev.filter((s) => s.id !== subId));
         setStorageError(null);
         recordActivity('subscriber.delete', subId, 'Removed newsletter subscriber');
@@ -3621,9 +3821,24 @@ export function CmsProvider({ children }: { children: ReactNode }) {
     };
     const path = `leads/${leadId}`;
     try {
-      await setDoc(doc(db, 'leads', leadId), leadPayload);
+      let finalLeadId = leadId;
+      if (activeDbProviderMode === 'mysql') {
+        const res = await submitPublicLead({
+          name: leadPayload.name,
+          email: leadPayload.email,
+          phone: leadPayload.phone,
+          website: leadPayload.website,
+          services: leadPayload.services,
+          budget: leadPayload.budget,
+          message: leadPayload.message,
+          source: leadPayload.source,
+        });
+        if (res.id) finalLeadId = res.id;
+      } else {
+        await setDoc(doc(db, 'leads', leadId), leadPayload);
+      }
       const lead: CrmLead = {
-        id: leadId,
+        id: finalLeadId,
         name: leadPayload.name,
         email: leadPayload.email,
         phone: leadPayload.phone,
@@ -3666,7 +3881,16 @@ export function CmsProvider({ children }: { children: ReactNode }) {
 
       const path = `leads/${leadId}`;
       try {
-        await updateDoc(doc(db, 'leads', leadId), allowedPatch);
+        if (activeDbProviderMode === 'mysql') {
+          await upsertMysqlCollectionRow('leads', leadId, {
+            ...target,
+            ...patch,
+            id: leadId,
+            updatedAt: new Date().toISOString(),
+          });
+        } else {
+          await updateDoc(doc(db, 'leads', leadId), allowedPatch);
+        }
         setState((prev) => ({
           ...prev,
           leads: prev.leads.map((item) =>
@@ -3692,7 +3916,11 @@ export function CmsProvider({ children }: { children: ReactNode }) {
   const deleteLead = useCallback(async (leadId: string) => {
     const path = `leads/${leadId}`;
     try {
-      await deleteDoc(doc(db, 'leads', leadId));
+      if (activeDbProviderMode === 'mysql') {
+        await deleteMysqlCollectionRow('leads', leadId);
+      } else {
+        await deleteDoc(doc(db, 'leads', leadId));
+      }
       leadCreatedAtRef.current.delete(leadId);
       setState((prev) => ({
         ...prev,
@@ -3742,7 +3970,14 @@ export function CmsProvider({ children }: { children: ReactNode }) {
       if (cleanFileName) assetPayload.fileName = cleanFileName;
       const path = `media/${mediaId}`;
       try {
-        await setDoc(doc(db, 'media', mediaId), assetPayload);
+        if (activeDbProviderMode === 'mysql') {
+          await upsertMysqlCollectionRow('media', mediaId, {
+            ...(stripFirestoreSentinels(assetPayload) as Record<string, unknown>),
+            id: mediaId,
+          });
+        } else {
+          await setDoc(doc(db, 'media', mediaId), assetPayload);
+        }
         const asset: MediaAsset = {
           id: mediaId,
           label: cleanLabel,
@@ -3869,7 +4104,14 @@ export function CmsProvider({ children }: { children: ReactNode }) {
 
       const path = `media/${mediaId}`;
       try {
-        await setDoc(doc(db, 'media', mediaId), assetPayload);
+        if (activeDbProviderMode === 'mysql') {
+          await upsertMysqlCollectionRow('media', mediaId, {
+            ...(stripFirestoreSentinels(assetPayload) as Record<string, unknown>),
+            id: mediaId,
+          });
+        } else {
+          await setDoc(doc(db, 'media', mediaId), assetPayload);
+        }
         const asset: MediaAsset = {
           id: mediaId,
           label: cleanLabel,
@@ -3942,7 +4184,16 @@ export function CmsProvider({ children }: { children: ReactNode }) {
       if (patch.fileName !== undefined) allowedPatch.fileName = patch.fileName.trim().slice(0, 160);
       const path = `media/${mediaId}`;
       try {
-        await updateDoc(doc(db, 'media', mediaId), allowedPatch);
+        if (activeDbProviderMode === 'mysql') {
+          const existingMedia = state.media.find((item) => item.id === mediaId);
+          await upsertMysqlCollectionRow('media', mediaId, {
+            ...(existingMedia ?? {}),
+            ...(stripFirestoreSentinels(allowedPatch) as Record<string, unknown>),
+            id: mediaId,
+          });
+        } else {
+          await updateDoc(doc(db, 'media', mediaId), allowedPatch);
+        }
         setState((prev) => ({
           ...prev,
           media: prev.media.map((item) =>
@@ -3976,7 +4227,7 @@ export function CmsProvider({ children }: { children: ReactNode }) {
         handleFirestoreError(error, OperationType.UPDATE, path);
       }
     },
-    []
+    [state.media]
   );
 
   const removeUploadedFileIfLocal = useCallback(async (assetUrl: string) => {
@@ -4002,7 +4253,11 @@ export function CmsProvider({ children }: { children: ReactNode }) {
       if (!target) return;
       const path = `media/${mediaId}`;
       try {
-        await deleteDoc(doc(db, 'media', mediaId));
+        if (activeDbProviderMode === 'mysql') {
+          await deleteMysqlCollectionRow('media', mediaId);
+        } else {
+          await deleteDoc(doc(db, 'media', mediaId));
+        }
         await removeUploadedFileIfLocal(target.url);
         setState((prev) => ({
           ...prev,
@@ -4154,7 +4409,14 @@ export function CmsProvider({ children }: { children: ReactNode }) {
       const nextSettings: SiteSettings = { ...state.settings, ...patch };
       const path = 'settings/site';
       try {
-        await setDoc(doc(db, 'settings', 'site'), cleanSettingsPayload(nextSettings));
+        if (activeDbProviderMode === 'mysql') {
+          await upsertMysqlCollectionRow('settings', 'site', {
+            ...(stripFirestoreSentinels(cleanSettingsPayload(nextSettings)) as Record<string, unknown>),
+            id: 'site',
+          });
+        } else {
+          await setDoc(doc(db, 'settings', 'site'), cleanSettingsPayload(nextSettings));
+        }
         setState((prev) => ({
           ...prev,
           settings: nextSettings,
@@ -4174,7 +4436,14 @@ export function CmsProvider({ children }: { children: ReactNode }) {
     async (patch: Partial<IntegrationsConfig>) => {
       const next: IntegrationsConfig = { ...integrations, ...patch };
       try {
-        await setDoc(doc(db, 'settings', 'integrations'), cleanIntegrationsPayload(next));
+        if (activeDbProviderMode === 'mysql') {
+          await upsertMysqlCollectionRow('settings', 'integrations', {
+            ...(stripFirestoreSentinels(cleanIntegrationsPayload(next)) as Record<string, unknown>),
+            id: 'integrations',
+          });
+        } else {
+          await setDoc(doc(db, 'settings', 'integrations'), cleanIntegrationsPayload(next));
+        }
         setIntegrations(next);
         setStorageError(null);
         recordActivity(
@@ -4251,7 +4520,14 @@ export function CmsProvider({ children }: { children: ReactNode }) {
     async (patch: Partial<GlobalSeoConfig>) => {
       const next: GlobalSeoConfig = { ...seoConfig, ...patch };
       try {
-        await setDoc(doc(db, 'settings', 'seo'), cleanSeoConfigPayload(next));
+        if (activeDbProviderMode === 'mysql') {
+          await upsertMysqlCollectionRow('settings', 'seo', {
+            ...(stripFirestoreSentinels(cleanSeoConfigPayload(next)) as Record<string, unknown>),
+            id: 'seo',
+          });
+        } else {
+          await setDoc(doc(db, 'settings', 'seo'), cleanSeoConfigPayload(next));
+        }
         setSeoConfig(next);
         setStorageError(null);
         recordActivity('seo.config', 'Global SEO Config', 'Updated Schema, robots, sitemap or AI/GEO rules');
@@ -4323,7 +4599,11 @@ export function CmsProvider({ children }: { children: ReactNode }) {
 
   const deleteRedirect = useCallback(async (redirectId: string) => {
     try {
-      await deleteDoc(doc(db, 'redirects', redirectId));
+      if (activeDbProviderMode === 'mysql') {
+        await deleteMysqlCollectionRow('redirects', redirectId);
+      } else {
+        await deleteDoc(doc(db, 'redirects', redirectId));
+      }
       redirectCreatedAtRef.current.delete(redirectId);
       setRedirects((prev) => prev.filter((r) => r.id !== redirectId));
       setStorageError(null);
@@ -4396,7 +4676,11 @@ export function CmsProvider({ children }: { children: ReactNode }) {
 
   const deleteLinkRule = useCallback(async (ruleId: string) => {
     try {
-      await deleteDoc(doc(db, 'linkRules', ruleId));
+      if (activeDbProviderMode === 'mysql') {
+        await deleteMysqlCollectionRow('linkRules', ruleId);
+      } else {
+        await deleteDoc(doc(db, 'linkRules', ruleId));
+      }
       linkRuleCreatedAtRef.current.delete(ruleId);
       setLinkRules((prev) => prev.filter((r) => r.id !== ruleId));
       setStorageError(null);
@@ -4435,7 +4719,11 @@ export function CmsProvider({ children }: { children: ReactNode }) {
 
   const deleteNotFoundLog = useCallback(async (logId: string) => {
     try {
-      await deleteDoc(doc(db, 'notFoundLogs', logId));
+      if (activeDbProviderMode === 'mysql') {
+        await deleteMysqlCollectionRow('notFoundLogs', logId);
+      } else {
+        await deleteDoc(doc(db, 'notFoundLogs', logId));
+      }
       setNotFoundLogs((prev) => prev.filter((l) => l.id !== logId));
       setStorageError(null);
     } catch (error) {
@@ -4447,11 +4735,15 @@ export function CmsProvider({ children }: { children: ReactNode }) {
   const clearNotFoundLogs = useCallback(async () => {
     if (notFoundLogs.length === 0) return;
     try {
-      const batch = writeBatch(db);
-      notFoundLogs.forEach((log) => {
-        batch.delete(doc(db, 'notFoundLogs', log.id));
-      });
-      await batch.commit();
+      if (activeDbProviderMode === 'mysql') {
+        await Promise.all(notFoundLogs.map((log) => deleteMysqlCollectionRow('notFoundLogs', log.id)));
+      } else {
+        const batch = writeBatch(db);
+        notFoundLogs.forEach((log) => {
+          batch.delete(doc(db, 'notFoundLogs', log.id));
+        });
+        await batch.commit();
+      }
       setNotFoundLogs([]);
       setStorageError(null);
     } catch (error) {
@@ -4585,7 +4877,6 @@ export function CmsProvider({ children }: { children: ReactNode }) {
         payload.versionId = cleanVersionId;
       }
       try {
-        await setDoc(doc(db, 'aiAgentRuns', runId), payload);
         const created: AiAgentRun = {
           id: runId,
           actorUid: String(payload.actorUid),
@@ -4597,6 +4888,11 @@ export function CmsProvider({ children }: { children: ReactNode }) {
           versionId: cleanVersionId || undefined,
           createdAt: nowIso,
         };
+        if (activeDbProviderMode === 'mysql') {
+          await upsertMysqlCollectionRow('aiAgentRuns', runId, created as unknown as Record<string, unknown>);
+        } else {
+          await setDoc(doc(db, 'aiAgentRuns', runId), payload);
+        }
         setAiAgentRuns((prev) => [created, ...prev].slice(0, 40));
         return created;
       } catch (error) {
@@ -4609,7 +4905,11 @@ export function CmsProvider({ children }: { children: ReactNode }) {
 
   const deleteAiAgentRun = useCallback(async (runId: string) => {
     try {
-      await deleteDoc(doc(db, 'aiAgentRuns', runId));
+      if (activeDbProviderMode === 'mysql') {
+        await deleteMysqlCollectionRow('aiAgentRuns', runId);
+      } else {
+        await deleteDoc(doc(db, 'aiAgentRuns', runId));
+      }
       setAiAgentRuns((prev) => prev.filter((r) => r.id !== runId));
       setStorageError(null);
     } catch (error) {
@@ -4621,11 +4921,15 @@ export function CmsProvider({ children }: { children: ReactNode }) {
   const clearAiAgentRuns = useCallback(async () => {
     if (aiAgentRuns.length === 0) return;
     try {
-      const batch = writeBatch(db);
-      aiAgentRuns.forEach((run) => {
-        batch.delete(doc(db, 'aiAgentRuns', run.id));
-      });
-      await batch.commit();
+      if (activeDbProviderMode === 'mysql') {
+        await Promise.all(aiAgentRuns.map((run) => deleteMysqlCollectionRow('aiAgentRuns', run.id)));
+      } else {
+        const batch = writeBatch(db);
+        aiAgentRuns.forEach((run) => {
+          batch.delete(doc(db, 'aiAgentRuns', run.id));
+        });
+        await batch.commit();
+      }
       setAiAgentRuns([]);
       setStorageError(null);
     } catch (error) {
@@ -4686,7 +4990,6 @@ export function CmsProvider({ children }: { children: ReactNode }) {
         createdAt: serverTimestamp(),
       };
       try {
-        await setDoc(doc(db, 'aiVersions', versionId), docPayload);
         const created: AiVersion = {
           id: versionId,
           label: cleanLabel,
@@ -4700,6 +5003,11 @@ export function CmsProvider({ children }: { children: ReactNode }) {
           stats,
           createdAt: nowIso,
         };
+        if (activeDbProviderMode === 'mysql') {
+          await upsertMysqlCollectionRow('aiVersions', versionId, created as unknown as Record<string, unknown>);
+        } else {
+          await setDoc(doc(db, 'aiVersions', versionId), docPayload);
+        }
         setAiVersions((prev) => [created, ...prev].slice(0, 30));
         return created;
       } catch (error) {
@@ -4725,7 +5033,11 @@ export function CmsProvider({ children }: { children: ReactNode }) {
 
   const deleteAiVersion = useCallback(async (versionId: string) => {
     try {
-      await deleteDoc(doc(db, 'aiVersions', versionId));
+      if (activeDbProviderMode === 'mysql') {
+        await deleteMysqlCollectionRow('aiVersions', versionId);
+      } else {
+        await deleteDoc(doc(db, 'aiVersions', versionId));
+      }
       setAiVersions((prev) => prev.filter((v) => v.id !== versionId));
       setStorageError(null);
     } catch (error) {
@@ -5339,6 +5651,8 @@ export function CmsProvider({ children }: { children: ReactNode }) {
       firestoreLoading,
       adminDataLoading,
       firestoreSeeded,
+      dbProvider,
+      mysqlConnected,
       signInWithGoogle,
       signInWithEmailPassword,
       registerWithEmailPassword,
@@ -5449,6 +5763,8 @@ export function CmsProvider({ children }: { children: ReactNode }) {
       firestoreLoading,
       adminDataLoading,
       firestoreSeeded,
+      dbProvider,
+      mysqlConnected,
       signInWithGoogle,
       signInWithEmailPassword,
       registerWithEmailPassword,

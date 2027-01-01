@@ -24,6 +24,7 @@ import {
   RedirectMatchType,
   SeoRedirect,
 } from './seoEngine';
+import { deleteMysqlCollectionRow, upsertMysqlCollectionRow } from './mysqlClient';
 
 export interface FreeModelOption {
   id: string;
@@ -225,6 +226,12 @@ function asStringArray(value: unknown, fallback: string[] = []): string[] {
 
 export function buildCompactSiteContext(cms: CmsHandle) {
   return {
+    database: {
+      activeProvider: cms.dbProvider,
+      mysqlConnected: cms.mysqlConnected,
+      notFoundLogsCount: cms.notFoundLogs.length,
+      subscribersCount: cms.subscribers.length,
+    },
     settings: {
       brandName: cms.settings.brandName,
       fullName: cms.settings.fullName,
@@ -319,9 +326,11 @@ export function buildCompactSiteContext(cms: CmsHandle) {
       targetPath: lr.targetPath,
       enabled: lr.enabled,
     })),
-    mediaLibrary: cms.media.slice(0, 15).map((m) => ({
+    mediaLibrary: cms.media.slice(0, 20).map((m) => ({
+      id: m.id,
       label: m.label,
       category: m.category,
+      altText: m.altText || '',
       url: m.url,
     })),
     leadsSummary: cms.leads.slice(0, 15).map((l) => ({
@@ -1279,6 +1288,162 @@ export async function executeAgentAction(
           targetTab: 'leads',
           entityId: existing.id,
           undoSnapshot: { kind: 'restore_lead', leadId: existing.id, previous },
+        };
+      }
+
+      case 'update_media_seo': {
+        const mediaId = String(payload.id || action.targetId || '').trim();
+        const existing = cms.media.find((m) => m.id === mediaId);
+        if (!existing) {
+          return {
+            status: 'failed',
+            message: `Media asset "${mediaId}" was not found.`,
+            undoSnapshot: { kind: 'none' },
+          };
+        }
+        const patch: Record<string, string> = {};
+        if (typeof payload.label === 'string') patch.label = payload.label;
+        if (typeof payload.category === 'string') patch.category = payload.category;
+        if (typeof payload.altText === 'string') patch.altText = payload.altText;
+        if (typeof payload.titleText === 'string') patch.titleText = payload.titleText;
+        if (typeof payload.caption === 'string') patch.caption = payload.caption;
+        if (typeof payload.description === 'string') patch.description = payload.description;
+        await cms.updateMedia(existing.id, patch);
+        return {
+          status: 'applied',
+          message: `Updated SEO metadata for "${existing.label}"`,
+          targetTab: 'media',
+          entityId: existing.id,
+          undoSnapshot: { kind: 'none' },
+        };
+      }
+
+      case 'delete_media': {
+        const mediaId = String(payload.id || action.targetId || '').trim();
+        if (!mediaId) {
+          return { status: 'failed', message: 'Missing media ID.', undoSnapshot: { kind: 'none' } };
+        }
+        await cms.deleteMedia(mediaId);
+        return {
+          status: 'applied',
+          message: `Deleted media asset "${mediaId}"`,
+          targetTab: 'media',
+          undoSnapshot: { kind: 'none' },
+        };
+      }
+
+      case 'delete_redirect': {
+        const redirectId = String(payload.id || action.targetId || '').trim();
+        if (!redirectId) {
+          return { status: 'failed', message: 'Missing redirect ID.', undoSnapshot: { kind: 'none' } };
+        }
+        await cms.deleteRedirect(redirectId);
+        return {
+          status: 'applied',
+          message: `Deleted redirect "${redirectId}"`,
+          targetTab: 'seo',
+          undoSnapshot: { kind: 'none' },
+        };
+      }
+
+      case 'delete_link_rule': {
+        const ruleId = String(payload.id || action.targetId || '').trim();
+        if (!ruleId) {
+          return { status: 'failed', message: 'Missing link rule ID.', undoSnapshot: { kind: 'none' } };
+        }
+        await cms.deleteLinkRule(ruleId);
+        return {
+          status: 'applied',
+          message: `Deleted internal link rule "${ruleId}"`,
+          targetTab: 'seo',
+          undoSnapshot: { kind: 'none' },
+        };
+      }
+
+      case 'clear_404_logs': {
+        await cms.clearNotFoundLogs();
+        return {
+          status: 'applied',
+          message: 'Cleared 404 error logs',
+          targetTab: 'seo',
+          undoSnapshot: { kind: 'none' },
+        };
+      }
+
+      case 'delete_lead': {
+        const leadId = String(payload.id || action.targetId || '').trim();
+        if (!leadId) {
+          return { status: 'failed', message: 'Missing lead ID.', undoSnapshot: { kind: 'none' } };
+        }
+        await cms.deleteLead(leadId);
+        return {
+          status: 'applied',
+          message: `Deleted CRM lead "${leadId}"`,
+          targetTab: 'leads',
+          undoSnapshot: { kind: 'none' },
+        };
+      }
+
+      case 'delete_subscriber': {
+        const subId = String(payload.id || action.targetId || '').trim();
+        if (!subId) {
+          return { status: 'failed', message: 'Missing subscriber ID.', undoSnapshot: { kind: 'none' } };
+        }
+        await cms.deleteSubscriber(subId);
+        return {
+          status: 'applied',
+          message: `Removed subscriber "${subId}"`,
+          targetTab: 'leads',
+          undoSnapshot: { kind: 'none' },
+        };
+      }
+
+      case 'save_client':
+      case 'save_deal': {
+        if (cms.dbProvider !== 'mysql') {
+          return {
+            status: 'failed',
+            message: 'Clients & deals tables require cPanel MySQL mode (DB_PROVIDER=mysql).',
+            undoSnapshot: { kind: 'none' },
+          };
+        }
+        const collection = action.type === 'save_client' ? 'clients' : 'deals';
+        const rawId = String(payload.id || action.targetId || `${collection}-${Date.now()}`).trim();
+        const safeId = slugify(rawId) || `${collection}-${Date.now()}`;
+        await upsertMysqlCollectionRow(collection, safeId, {
+          ...payload,
+          id: safeId,
+          updatedAt: new Date().toISOString(),
+        });
+        return {
+          status: 'applied',
+          message: `Saved ${collection === 'clients' ? 'CRM client' : 'CRM deal'} "${safeId}" to cPanel MySQL`,
+          targetTab: 'leads',
+          entityId: safeId,
+          undoSnapshot: { kind: 'none' },
+        };
+      }
+
+      case 'delete_client':
+      case 'delete_deal': {
+        if (cms.dbProvider !== 'mysql') {
+          return {
+            status: 'failed',
+            message: 'Clients & deals tables require cPanel MySQL mode (DB_PROVIDER=mysql).',
+            undoSnapshot: { kind: 'none' },
+          };
+        }
+        const collection = action.type === 'delete_client' ? 'clients' : 'deals';
+        const safeId = String(payload.id || action.targetId || '').trim();
+        if (!safeId) {
+          return { status: 'failed', message: 'Missing record ID.', undoSnapshot: { kind: 'none' } };
+        }
+        await deleteMysqlCollectionRow(collection, safeId);
+        return {
+          status: 'applied',
+          message: `Deleted ${collection === 'clients' ? 'CRM client' : 'CRM deal'} "${safeId}" from cPanel MySQL`,
+          targetTab: 'leads',
+          undoSnapshot: { kind: 'none' },
         };
       }
 
