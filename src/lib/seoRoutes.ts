@@ -17,6 +17,12 @@ export const STATIC_ROUTES = new Set([
   '/contact',
   '/contact/audit',
   '/contact/consultation',
+  '/client-portal',
+  '/portal',
+  '/login',
+  '/signin',
+  '/signup',
+  '/register',
   '/blueprint',
   '/admin',
 ]);

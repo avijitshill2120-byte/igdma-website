@@ -188,7 +188,7 @@ export function AdminAiSettingsPanel({ onNotify, onConfigSaved }: AdminAiSetting
       const data = (await res.json()) as {
         config?: PublicAiConfig;
         models?: FreeModelOption[];
-        aiConfigStorage?: 'mysql' | 'firestore';
+        aiConfigStorage?: 'postgres' | 'mysql' | 'firestore';
         error?: string;
       };
       if (!res.ok || !data.config) {
@@ -209,9 +209,11 @@ export function AdminAiSettingsPanel({ onNotify, onConfigSaved }: AdminAiSetting
       setGroqInput('');
       setOpenrouterInput('');
       onNotify(
-        data.aiConfigStorage === 'mysql'
-          ? 'Saved AI provider keys & settings to cPanel MySQL.'
-          : 'Saved AI provider keys & settings to Firestore.'
+        data.aiConfigStorage === 'postgres'
+          ? 'Saved AI provider keys & settings to cPanel PostgreSQL.'
+          : data.aiConfigStorage === 'mysql'
+            ? 'Saved AI provider keys & settings to cPanel MySQL.'
+            : 'Saved AI provider keys & settings to Firestore.'
       );
     } catch (err) {
       onNotify(err instanceof Error ? err.message : 'Failed to save AI settings.');

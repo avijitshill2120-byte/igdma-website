@@ -1,6 +1,7 @@
-import { ArrowLeft, ArrowRight, ArrowUpRight, Check } from 'lucide-react';
+import { ArrowLeft, ArrowRight, ArrowUpRight, Check, ExternalLink } from 'lucide-react';
 import { CASE_STUDIES } from '../data/agencyData';
 import { useCms } from '../lib/cmsStore';
+import { buildCrmPortalUrl, getCrmServiceMeta } from '../lib/crmBridge';
 import { ImageWithFallback } from '../components/ImageWithFallback';
 import { CtaBanner } from '../components/CtaBanner';
 
@@ -15,12 +16,13 @@ export function ServiceDetailPage({
   onNavigate,
   onIncludeInAudit,
 }: ServiceDetailPageProps) {
-  const { services } = useCms();
+  const { services, user, integrations } = useCms();
   const list = services.filter((s) => s.enabled);
   const pool = list.length > 0 ? list : services;
   const rawIndex = pool.findIndex((s) => s.id === slug);
   const index = rawIndex >= 0 ? rawIndex : 0;
   const service = pool[index];
+  const crmMeta = getCrmServiceMeta(service.id);
   const prevService = pool[(index - 1 + pool.length) % pool.length];
   const nextService = pool[(index + 1) % pool.length];
 
@@ -58,7 +60,7 @@ export function ServiceDetailPage({
                 <span className="text-[#5F6368]">{service.whoItsFor}</span>
               </p>
 
-              <div className="mt-8 flex flex-wrap items-center gap-5">
+              <div className="mt-8 flex flex-wrap items-center gap-4">
                 <button
                   type="button"
                   onClick={() => onIncludeInAudit(service.title)}
@@ -67,10 +69,33 @@ export function ServiceDetailPage({
                   Include in Free Audit
                   <ArrowRight className="w-4 h-4" />
                 </button>
-                <span className="text-[14px] font-medium text-[#1E8E3E]">
-                  {service.typicalOutcome}
-                </span>
+                {user ? (
+                  <a
+                    href={buildCrmPortalUrl(integrations.crmAppUrl, {
+                      tab: 'services',
+                      websiteServiceSlug: service.id,
+                      email: user.email,
+                    })}
+                    className="inline-flex items-center justify-center gap-2 h-12 px-6 rounded-full border border-[#DADCE0] bg-white text-[#202124] text-[14.5px] font-medium hover:bg-[#F8F9FA] hover:border-[#1A73E8]/60 transition-colors whitespace-nowrap"
+                  >
+                    Order in Client Portal
+                    <ExternalLink className="w-4 h-4 text-[#1A73E8]" />
+                  </a>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => onNavigate(`/client-portal?service=${encodeURIComponent(service.id)}`)}
+                    className="inline-flex items-center justify-center gap-2 h-12 px-6 rounded-full border border-[#DADCE0] bg-white text-[#202124] text-[14.5px] font-medium hover:bg-[#F8F9FA] hover:border-[#1A73E8]/60 transition-colors cursor-pointer whitespace-nowrap"
+                  >
+                    Start in Client Portal
+                    <ArrowUpRight className="w-4 h-4 text-[#1A73E8]" />
+                  </button>
+                )}
               </div>
+              <p className="mt-3 text-[13.5px] font-medium text-[#1E8E3E]">
+                {service.typicalOutcome} · Portal rate from ${crmMeta.defaultRateUsd}
+                {crmMeta.billingCycle === 'one-time' ? ' one-time' : '/mo'}
+              </p>
             </div>
 
             {service.image && (

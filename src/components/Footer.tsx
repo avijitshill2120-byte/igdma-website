@@ -243,8 +243,15 @@ export function Footer({ currentPath = '/', onNavigate, onSelectCategory }: Foot
             <span>{settings.domain} · Gazipur, Bangladesh</span>
             <button
               type="button"
-              onClick={() => onNavigate('/admin')}
+              onClick={() => onNavigate('/client-portal')}
               className="text-[#1A73E8] font-medium hover:underline cursor-pointer"
+            >
+              Client Portal
+            </button>
+            <button
+              type="button"
+              onClick={() => onNavigate('/admin')}
+              className="text-[#5F6368] font-medium hover:text-[#1A73E8] hover:underline cursor-pointer"
             >
               Admin Panel
             </button>

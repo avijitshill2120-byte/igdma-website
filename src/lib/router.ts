@@ -34,6 +34,7 @@ export type RouteMatch =
   | { page: 'about' }
   | { page: 'careers' }
   | { page: 'contact'; action?: ContactRouteAction }
+  | { page: 'client-portal'; mode?: 'signin' | 'signup' | 'portal' }
   | { page: 'blueprint' }
   | { page: 'custom-page'; id: string }
   | { page: 'admin'; subPath: string };
@@ -191,6 +192,16 @@ export function parseRoute(pathname: string): RouteMatch {
   if (clean === '/contact') return { page: 'contact', action: 'default' };
   if (clean === '/contact/audit') return { page: 'contact', action: 'audit' };
   if (clean === '/contact/consultation') return { page: 'contact', action: 'consultation' };
+
+  if (clean === '/client-portal' || clean === '/portal') {
+    return { page: 'client-portal', mode: 'portal' };
+  }
+  if (clean === '/login' || clean === '/signin') {
+    return { page: 'client-portal', mode: 'signin' };
+  }
+  if (clean === '/signup' || clean === '/register') {
+    return { page: 'client-portal', mode: 'signup' };
+  }
 
   if (clean === '/blueprint') return { page: 'blueprint' };
   if (clean === '/admin' || clean.startsWith('/admin/')) {

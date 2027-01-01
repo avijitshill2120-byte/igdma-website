@@ -18,6 +18,16 @@ import {
 } from 'lucide-react';
 import { CrmLead, LeadStatus, useCms } from '../../lib/cmsStore';
 import { FIREBASE_CLIENT_CONFIG, FIREBASE_DATABASE_ID, FIREBASE_PROJECT_ID } from '../../lib/firebase';
+import {
+  buildCanonicalCrmServices,
+  buildCrmPortalUrl,
+  buildCrmSyncPrompt,
+  CRM_REPO_URL,
+  DEFAULT_CRM_PORTAL_URL,
+  DETECTED_CRM_DATABASE_ID,
+  DETECTED_CRM_FIREBASE_PROJECT_ID,
+  getCrmServiceMeta,
+} from '../../lib/crmBridge';
 
 const LEAD_STATUSES: LeadStatus[] = ['New', 'Contacted', 'Proposal', 'Won', 'Closed'];
 
@@ -45,16 +55,17 @@ export function AdminLeads({ initialLeadId, onClearInitialLead, onNotify }: Admi
     subscribers,
     deleteSubscriber,
     exportSubscribersCsv,
+    activeServices,
     integrations,
     updateIntegrations,
   } = useCms();
 
   const [crmSection, setCrmSection] = useState<'leads' | 'subscribers' | 'connection'>('leads');
   const [crmUrlDraft, setCrmUrlDraft] = useState(
-    integrations.crmAppUrl || 'https://igdma-agency-crm.ai.studio/'
+    integrations.crmAppUrl || DEFAULT_CRM_PORTAL_URL
   );
   const [savingCrmUrl, setSavingCrmUrl] = useState(false);
-  const [copiedKey, setCopiedKey] = useState<'config' | 'prompt' | 'db' | null>(null);
+  const [copiedKey, setCopiedKey] = useState<'config' | 'prompt' | 'db' | 'services' | null>(null);
   const [subSearch, setSubSearch] = useState('');
   const [confirmDeleteSubId, setConfirmDeleteSubId] = useState<string | null>(null);
   const [viewMode, setViewMode] = useState<'table' | 'board'>('table');
@@ -63,7 +74,7 @@ export function AdminLeads({ initialLeadId, onClearInitialLead, onNotify }: Admi
   const [activeLead, setActiveLead] = useState<CrmLead | null>(null);
 
   useEffect(() => {
-    setCrmUrlDraft(integrations.crmAppUrl || 'https://igdma-agency-crm.ai.studio/');
+    setCrmUrlDraft(integrations.crmAppUrl || DEFAULT_CRM_PORTAL_URL);
   }, [integrations.crmAppUrl]);
   const [phoneDraft, setPhoneDraft] = useState('');
   const [websiteDraft, setWebsiteDraft] = useState('');
@@ -187,26 +198,27 @@ export function AdminLeads({ initialLeadId, onClearInitialLead, onNotify }: Admi
 
   const firebaseConfigJson = JSON.stringify(FIREBASE_CLIENT_CONFIG, null, 2);
 
-  const crmIntegrationPrompt = [
-    `Connect this CRM app to the exact same Firebase project and named Firestore database used by the IGDMA main website (igdma.com):`,
-    ``,
-    `1. Firebase Config (firebase-applet-config.json):`,
-    firebaseConfigJson,
-    ``,
-    `2. Initialize Firestore with the named database ID:`,
-    `getFirestore(app, "${FIREBASE_DATABASE_ID}")`,
-    ``,
-    `3. Shared Firestore collections (keep field names identical):`,
-    `- /leads/{leadId}: { name, email, phone, website, services (string[]), budget, message, source ("Audit Form"|"Manual Entry"|"Popup"), status ("New"|"Contacted"|"Proposal"|"Won"|"Closed"), internalNotes, createdAt, updatedAt }. Listen in real time with onSnapshot.`,
-    `- /subscribers/{subId}: { email, source, pagePath, createdAt }. Admin read/export/delete.`,
-    `- /admins/{uid}: { email, addedBy, aiRole, aiPermissions, createdAt }. Use this collection + emailVerified == true for unified admin login.`,
-    `- /clients/{clientId}: { id, name, email, company, website, phone, status ("Active"|"Onboarding"|"Paused"|"Churned"), retainerMonthly, leadId, notes, createdAt, updatedAt }.`,
-    `- /deals/{dealId}: { id, title, clientId, leadId, value, currency, stage ("Discovery"|"Proposal"|"Negotiation"|"Won"|"Lost"), probability, expectedCloseDate, ownerUid, notes, createdAt, updatedAt }.`,
-    ``,
-    `4. Do not overwrite or delete existing Firestore security rules for /posts, /services, /caseStudies, /pages, /popups, or /settings.`,
-  ].join('\n');
+  const canonicalServicesJson = useMemo(
+    () => JSON.stringify(buildCanonicalCrmServices(activeServices), null, 2),
+    [activeServices]
+  );
 
-  const copyText = (kind: 'config' | 'prompt' | 'db', value: string, label: string) => {
+  const crmIntegrationPrompt = useMemo(
+    () =>
+      buildCrmSyncPrompt({
+        firebaseConfigJson,
+        databaseId: FIREBASE_DATABASE_ID,
+        services: activeServices,
+        crmUrl: integrations.crmAppUrl || DEFAULT_CRM_PORTAL_URL,
+      }),
+    [firebaseConfigJson, activeServices, integrations.crmAppUrl]
+  );
+
+  const copyText = (
+    kind: 'config' | 'prompt' | 'db' | 'services',
+    value: string,
+    label: string
+  ) => {
     navigator.clipboard?.writeText(value).catch(() => undefined);
     setCopiedKey(kind);
     onNotify(`Copied ${label}.`);
@@ -459,6 +471,29 @@ export function AdminLeads({ initialLeadId, onClearInitialLead, onNotify }: Admi
             </div>
           </div>
 
+          {/* Firebase Project Mismatch Notice */}
+          <div className="rounded-xl border border-[#F9AB00]/45 bg-[#FEF7E0] p-4 flex flex-col gap-1.5 text-[13px] text-[#7A4F01]">
+            <div className="font-semibold text-[#5C3A00]">
+              Action needed in IGDMA-CRM-APP: unify Firebase projects for single login &amp; live sync
+            </div>
+            <p className="leading-relaxed">
+              Your main website uses <code className="font-mono font-semibold">{FIREBASE_PROJECT_ID}</code>{' '}
+              (DB <code className="font-mono">{FIREBASE_DATABASE_ID}</code>), while{' '}
+              <a
+                href={CRM_REPO_URL}
+                target="_blank"
+                rel="noreferrer"
+                className="underline font-medium"
+              >
+                IGDMA-CRM-APP
+              </a>{' '}
+              currently uses <code className="font-mono font-semibold">{DETECTED_CRM_FIREBASE_PROJECT_ID}</code>{' '}
+              (DB <code className="font-mono">{DETECTED_CRM_DATABASE_ID}</code>). Paste the sync prompt below
+              into your CRM project so both sites share the exact same users, Client Portal login, and{' '}
+              {activeServices.length} matched services.
+            </p>
+          </div>
+
           {/* Copyable Config + AI Studio Prompt */}
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
             <div className="bg-white border border-[#DADCE0] rounded-xl p-5 flex flex-col gap-3">
@@ -493,15 +528,15 @@ export function AdminLeads({ initialLeadId, onClearInitialLead, onNotify }: Admi
               <div className="flex items-center justify-between gap-2">
                 <div>
                   <h3 className="text-[14.5px] font-semibold text-[#202124]">
-                    One-Paste CRM Setup Prompt
+                    One-Paste IGDMA-CRM-APP Sync Prompt
                   </h3>
                   <p className="text-[12px] text-[#5F6368]">
-                    Paste this into your CRM project to match collections and auth automatically.
+                    Unifies Firebase auth, Client Portal handoff, and all {activeServices.length} services.
                   </p>
                 </div>
                 <button
                   type="button"
-                  onClick={() => copyText('prompt', crmIntegrationPrompt, 'CRM setup prompt')}
+                  onClick={() => copyText('prompt', crmIntegrationPrompt, 'CRM sync prompt')}
                   className="inline-flex items-center gap-1.5 h-8 px-3 rounded-lg bg-[#1A73E8] text-white text-[12px] font-medium hover:bg-[#1765CC] cursor-pointer shrink-0"
                 >
                   {copiedKey === 'prompt' ? (
@@ -515,6 +550,77 @@ export function AdminLeads({ initialLeadId, onClearInitialLead, onNotify }: Admi
               <pre className="rounded-lg border border-[#E8EAED] bg-[#F8F9FA] p-3 text-[11.5px] font-mono text-[#202124] overflow-auto max-h-[210px] whitespace-pre-wrap leading-relaxed">
                 {crmIntegrationPrompt}
               </pre>
+            </div>
+          </div>
+
+          {/* Matched Services Parity Table */}
+          <div className="bg-white border border-[#DADCE0] rounded-xl overflow-hidden">
+            <div className="px-5 py-3.5 border-b border-[#E8EAED] flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <h3 className="text-[14.5px] font-semibold text-[#202124]">
+                  Website ↔ CRM Services Parity ({activeServices.length} Services)
+                </h3>
+                <p className="text-[12px] text-[#5F6368]">
+                  Every igdma.com service maps 1-to-1 to a canonical crm_services record on crm.igdma.com.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => copyText('services', canonicalServicesJson, 'canonical CRM services JSON')}
+                className="inline-flex items-center gap-1.5 h-8 px-3 rounded-lg border border-[#DADCE0] bg-white text-[12px] font-medium text-[#3C4043] hover:bg-[#F8F9FA] cursor-pointer shrink-0"
+              >
+                {copiedKey === 'services' ? (
+                  <Check className="w-3.5 h-3.5 text-[#1E8E3E]" />
+                ) : (
+                  <Copy className="w-3.5 h-3.5" />
+                )}
+                {copiedKey === 'services' ? 'Copied' : 'Copy Services JSON'}
+              </button>
+            </div>
+            <div className="overflow-x-auto max-h-[360px]">
+              <table className="w-full text-left text-[12.5px] border-collapse">
+                <thead className="sticky top-0 bg-[#F8F9FA] border-b border-[#E8EAED] text-[#5F6368] font-medium">
+                  <tr>
+                    <th className="py-2.5 px-5">Service</th>
+                    <th className="py-2.5 px-3">CRM ID</th>
+                    <th className="py-2.5 px-3">Category</th>
+                    <th className="py-2.5 px-3">Rate</th>
+                    <th className="py-2.5 px-4 text-right">Portal Link</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-[#E8EAED]">
+                  {activeServices.map((svc) => {
+                    const meta = getCrmServiceMeta(svc.id);
+                    return (
+                      <tr key={svc.id} className="hover:bg-[#F8F9FA]">
+                        <td className="py-2.5 px-5 font-medium text-[#202124]">{svc.title}</td>
+                        <td className="py-2.5 px-3 font-mono text-[11.5px] text-[#3C4043]">
+                          {meta.crmId}
+                        </td>
+                        <td className="py-2.5 px-3 text-[#5F6368]">{meta.crmCategory}</td>
+                        <td className="py-2.5 px-3 font-mono text-[#202124] whitespace-nowrap">
+                          ${meta.defaultRateUsd}/{meta.billingCycle === 'one-time' ? 'once' : 'mo'}
+                        </td>
+                        <td className="py-2.5 px-4 text-right">
+                          <a
+                            href={buildCrmPortalUrl(integrations.crmAppUrl, {
+                              auth: 'signin',
+                              tab: 'services',
+                              websiteServiceSlug: svc.id,
+                            })}
+                            target="_blank"
+                            rel="noreferrer"
+                            className="inline-flex items-center gap-1 text-[#1A73E8] font-medium hover:underline whitespace-nowrap"
+                          >
+                            Open
+                            <ExternalLink className="w-3 h-3" />
+                          </a>
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
             </div>
           </div>
 
@@ -548,6 +654,12 @@ export function AdminLeads({ initialLeadId, onClearInitialLead, onNotify }: Admi
                     <td className="py-3 px-4 text-[#5F6368]">Newsletter signups</td>
                     <td className="py-3 px-4 text-[#3C4043]">Public create · Live admin sync</td>
                     <td className="py-3 px-5 text-[#3C4043]">Admin read &amp; CSV export</td>
+                  </tr>
+                  <tr>
+                    <td className="py-3 px-5 font-mono text-[12px] text-[#202124]">/crm_services</td>
+                    <td className="py-3 px-4 text-[#5F6368]">Matched service catalog (18 items)</td>
+                    <td className="py-3 px-4 text-[#3C4043]">Maps IDs &amp; portal links</td>
+                    <td className="py-3 px-5 text-[#3C4043]">Order &amp; kickoff catalog</td>
                   </tr>
                   <tr>
                     <td className="py-3 px-5 font-mono text-[12px] text-[#202124]">/admins</td>

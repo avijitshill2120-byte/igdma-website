@@ -85,8 +85,15 @@ export function Navbar({ currentPath, onNavigate, onSelectCategory }: NavbarProp
   const [bannerDismissed, setBannerDismissed] = useState(false);
   const headerRef = useRef<HTMLElement>(null);
 
-  const ctaLabel = integrations.headerCtaLabel.trim() || 'Free Audit';
-  const ctaPath = integrations.headerCtaPath.trim() || '/contact';
+  const rawCtaLabel = integrations.headerCtaLabel.trim();
+  const rawCtaPath = integrations.headerCtaPath.trim();
+  const isLegacyAuditCta =
+    !rawCtaLabel ||
+    rawCtaLabel.toLowerCase().includes('audit') ||
+    rawCtaPath === '/contact' ||
+    rawCtaPath === '/contact/audit';
+  const ctaLabel = isLegacyAuditCta ? 'Client Portal' : rawCtaLabel;
+  const ctaPath = isLegacyAuditCta ? '/client-portal' : rawCtaPath || '/client-portal';
 
   const isActive = (linkPath: string) => {
     if (linkPath === '/') return currentPath === '/';
@@ -543,10 +550,10 @@ export function Navbar({ currentPath, onNavigate, onSelectCategory }: NavbarProp
               </button>
               <button
                 type="button"
-                onClick={() => go('/contact/audit')}
+                onClick={() => go('/client-portal')}
                 className="inline-flex items-center gap-1.5 text-[13px] font-medium text-[#1A73E8] hover:text-[#174EA6] cursor-pointer"
               >
-                Request a Free Multi-Channel Audit
+                Go to Client Portal
                 <ArrowRight className="w-4 h-4" />
               </button>
             </div>

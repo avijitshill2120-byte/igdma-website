@@ -47,8 +47,9 @@ export const ALLOWED_COLLECTION_MAP = {
 } as const;
 
 export type MysqlTableName = (typeof ALLOWED_COLLECTION_MAP)[keyof typeof ALLOWED_COLLECTION_MAP];
+export type SqlTableName = MysqlTableName;
 
-const ALL_TABLES: MysqlTableName[] = [
+export const ALL_TABLES: MysqlTableName[] = [
   'posts',
   'services',
   'case_studies',

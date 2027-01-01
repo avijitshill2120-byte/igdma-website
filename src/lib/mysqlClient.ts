@@ -1,17 +1,21 @@
 import { auth } from './firebase';
 
+export type DbProvider = 'firebase' | 'mysql' | 'postgres';
+
 export interface ProductionDiagnostics {
   ok: boolean;
   nodeVersion: string;
   environment: string;
   appUrlConfigured: boolean;
   db: {
-    activeProvider: 'firebase' | 'mysql';
+    activeProvider: DbProvider;
+    engine?: 'firestore' | 'mysql' | 'postgres';
     configured: boolean;
     connected: boolean;
     host?: string;
     database?: string;
     port?: number;
+    ssl?: boolean;
     error?: string;
   };
   media: {
@@ -32,7 +36,7 @@ export interface ProductionDiagnostics {
     hasSecret: boolean;
   };
   ai: {
-    storage?: 'mysql' | 'firestore';
+    storage?: 'postgres' | 'mysql' | 'firestore';
     geminiConfigured: boolean;
     groqConfigured: boolean;
     openrouterConfigured: boolean;
@@ -49,8 +53,10 @@ export interface ProductionDiagnostics {
 }
 
 export interface RuntimeDbConfig {
-  dbProvider: 'firebase' | 'mysql';
+  dbProvider: DbProvider;
   authProvider: 'firebase';
+  dbConnected?: boolean;
+  postgresConnected?: boolean;
   mysqlConnected: boolean;
 }
 
@@ -111,13 +117,15 @@ export async function fetchRuntimeConfig(): Promise<RuntimeDbConfig> {
   return readJsonOrError<RuntimeDbConfig>(res, 'Could not load runtime configuration');
 }
 
-export async function fetchPublicSiteData(): Promise<MysqlSiteBootstrapData & { provider: 'firebase' | 'mysql' }> {
+export async function fetchPublicSiteData(): Promise<MysqlSiteBootstrapData & { provider: DbProvider }> {
   const res = await fetch('/api/public/site-data');
   return readJsonOrError(res, 'Could not load public site data');
 }
 
 export async function fetchAdminBootstrap(): Promise<{
-  provider: 'firebase' | 'mysql';
+  provider: DbProvider;
+  dbConnected?: boolean;
+  postgresConnected?: boolean;
   mysqlConnected: boolean;
   data: MysqlSiteBootstrapData | null;
 }> {
@@ -158,7 +166,7 @@ export async function fetchMysqlTableCounts(): Promise<Record<string, number>> {
   });
   const data = await readJsonOrError<{ counts: Record<string, number> }>(
     res,
-    'Could not load MySQL table counts'
+    'Could not load SQL table counts'
   );
   return data.counts ?? {};
 }

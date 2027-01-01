@@ -662,23 +662,31 @@ export function AdminAiWorkspace({ onNavigateTarget, onNotify }: AdminAiWorkspac
             </span>
             <span
               className={`text-[11.5px] font-medium px-2.5 py-0.5 rounded-md border ${
-                cms.dbProvider === 'mysql'
-                  ? cms.mysqlConnected
+                cms.dbProvider === 'postgres' || cms.dbProvider === 'mysql'
+                  ? cms.dbConnected
                     ? 'border-[#CEEAD6] bg-[#E6F4EA] text-[#137333]'
                     : 'border-[#FAD2CF] bg-[#FCE8E6] text-[#C5221F]'
                   : 'border-[#DADCE0] bg-[#F8F9FA] text-[#5F6368]'
               }`}
             >
-              {cms.dbProvider === 'mysql'
-                ? cms.mysqlConnected
-                  ? 'cPanel MySQL Live'
-                  : 'MySQL Unreachable'
-                : 'Firebase Fallback'}
+              {cms.dbProvider === 'postgres'
+                ? cms.dbConnected
+                  ? 'cPanel PostgreSQL Live'
+                  : 'PostgreSQL Unreachable'
+                : cms.dbProvider === 'mysql'
+                  ? cms.dbConnected
+                    ? 'cPanel MySQL Live'
+                    : 'MySQL Unreachable'
+                  : 'Firebase Fallback'}
             </span>
           </div>
           <p className="text-[13.5px] text-[#5F6368] mt-1">
             Generate or update CMS content via AI across{' '}
-            {cms.dbProvider === 'mysql' ? 'your live cPanel MySQL database' : 'Firestore'},
+            {cms.dbProvider === 'postgres'
+              ? 'your live cPanel PostgreSQL database'
+              : cms.dbProvider === 'mysql'
+                ? 'your live cPanel MySQL database'
+                : 'Firestore'},
             configure provider keys, manage team AI roles, and release previous versions anytime.
           </p>
         </div>

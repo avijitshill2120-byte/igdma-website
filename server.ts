@@ -7,20 +7,30 @@ import express from 'express';
 import type { Request, Response, NextFunction } from 'express';
 import { GoogleGenAI } from '@google/genai';
 import {
-  deleteMysqlItem,
+  deleteDbItem,
   getActiveDbProvider,
-  getAllAdminSiteDataFromMysql,
-  getMysqlItem,
-  getMysqlStatus,
-  getMysqlTableCounts,
-  getPublicSiteDataFromMysql,
-  initMysqlSchema,
+  getAllAdminSiteDataFromDb,
+  getDbItem,
+  getDbStatus,
+  getDbTableCounts,
+  getPublicSiteDataFromDb,
+  initDbSchema,
+  isSqlDbProvider,
   isValidRecordId,
-  listMysqlCollection,
+  listDbCollection,
   resolveAllowedTable,
-  syncSnapshotToMysql,
-  upsertMysqlItem,
-} from './server/db/mysqlAdapter.ts';
+  syncSnapshotToDb,
+  upsertDbItem,
+  type DbProvider,
+  type SqlDbProvider,
+} from './server/db/index.ts';
+
+function parseTargetSqlProvider(raw: unknown): SqlDbProvider | undefined {
+  const v = typeof raw === 'string' ? raw.trim().toLowerCase() : '';
+  if (v === 'postgres' || v === 'postgresql' || v === 'pg') return 'postgres';
+  if (v === 'mysql' || v === 'mariadb') return 'mysql';
+  return undefined;
+}
 import {
   createRateLimiter,
   isValidEmail,
@@ -437,9 +447,9 @@ function normalizeStoredAiConfig(raw: Record<string, unknown> | null): StoredAiC
 }
 
 async function loadAiConfig(idToken: string): Promise<StoredAiConfig> {
-  if (getActiveDbProvider() === 'mysql') {
+  if (isSqlDbProvider(getActiveDbProvider())) {
     try {
-      const row = await getMysqlItem('settings', 'aiConfig');
+      const row = await getDbItem('settings', 'aiConfig');
       if (row) {
         const parsed = normalizeStoredAiConfig(row);
         cachedAiConfig = parsed;
@@ -453,15 +463,19 @@ async function loadAiConfig(idToken: string): Promise<StoredAiConfig> {
   return loadAiConfigFromFirestore(idToken);
 }
 
-async function saveAiConfig(idToken: string, config: StoredAiConfig): Promise<'mysql' | 'firestore'> {
-  if (getActiveDbProvider() === 'mysql') {
+async function saveAiConfig(
+  idToken: string,
+  config: StoredAiConfig
+): Promise<'postgres' | 'mysql' | 'firestore'> {
+  const active = getActiveDbProvider();
+  if (isSqlDbProvider(active)) {
     const updatedAt = new Date().toISOString();
-    await upsertMysqlItem('settings', 'aiConfig', {
+    await upsertDbItem('settings', 'aiConfig', {
       ...config,
       updatedAt,
     });
     cachedAiConfig = { ...config, updatedAt };
-    return 'mysql';
+    return active;
   }
   await saveAiConfigToFirestore(idToken, config);
   return 'firestore';
@@ -682,12 +696,14 @@ function buildAdminAgentSystemPrompt(
   siteContextJson: string,
   customInstructions?: string,
   allowedScopes?: string[],
-  dbMeta?: { provider: 'firebase' | 'mysql'; tableCounts?: Record<string, number> }
+  dbMeta?: { provider: DbProvider; tableCounts?: Record<string, number> }
 ): string {
   const dbLine =
-    dbMeta?.provider === 'mysql'
-      ? `ACTIVE DATABASE: cPanel MySQL (Firebase is used strictly for Admin Authentication). Live MySQL table counts: ${JSON.stringify(dbMeta.tableCounts || {})}.`
-      : `ACTIVE DATABASE: Firebase Firestore (cPanel MySQL bridge available when DB_PROVIDER=mysql is enabled in cPanel .env).`;
+    dbMeta?.provider === 'postgres'
+      ? `ACTIVE DATABASE: cPanel PostgreSQL (Firebase is used strictly for Admin Authentication). Live PostgreSQL table counts: ${JSON.stringify(dbMeta.tableCounts || {})}.`
+      : dbMeta?.provider === 'mysql'
+        ? `ACTIVE DATABASE: cPanel MySQL (Firebase is used strictly for Admin Authentication). Live MySQL table counts: ${JSON.stringify(dbMeta.tableCounts || {})}.`
+        : `ACTIVE DATABASE: Firebase Firestore (cPanel PostgreSQL/MySQL bridge available when DB_PROVIDER=postgres or DB_PROVIDER=mysql is enabled in cPanel .env).`;
   return `You are the autonomous Backend Admin AI Agent for IGDMA (International Growth & Digital Marketing Agency, igdma.com).
 You help the site administrator create, edit, publish, reorganize, SEO-optimize, and configure anything across the entire website CMS and CRM database.
 ${dbLine}
@@ -1118,14 +1134,21 @@ async function startServer() {
 
   // Public health check for cPanel monitoring & GitHub Actions verification
   app.get('/api/health', async (_req, res) => {
-    const dbStatus = await getMysqlStatus();
-    res.json({
-      ok: true,
-      status: 'healthy',
+    const dbStatus = await getDbStatus();
+    const isPostgresActive = dbStatus.activeProvider === 'postgres';
+    const isMysqlActive = dbStatus.activeProvider === 'mysql';
+    const dbHealthy = !isSqlDbProvider(dbStatus.activeProvider) || dbStatus.connected;
+    res.status(dbHealthy ? 200 : 503).json({
+      ok: dbHealthy,
+      status: dbHealthy ? 'healthy' : 'degraded',
       timestamp: new Date().toISOString(),
       environment: IS_PROD ? 'production' : 'development',
       dbProvider: dbStatus.activeProvider,
-      mysqlConnected: dbStatus.connected,
+      dbEngine: dbStatus.engine,
+      dbConfigured: dbStatus.configured,
+      dbConnected: isSqlDbProvider(dbStatus.activeProvider) ? dbStatus.connected : true,
+      postgresConnected: isPostgresActive ? dbStatus.connected : false,
+      mysqlConnected: isMysqlActive ? dbStatus.connected : false,
     });
   });
 
@@ -1163,9 +1186,9 @@ async function startServer() {
     ];
     const urls = new Set<string>(staticPaths);
 
-    if (getActiveDbProvider() === 'mysql') {
+    if (isSqlDbProvider(getActiveDbProvider())) {
       try {
-        const data = await getPublicSiteDataFromMysql();
+        const data = await getPublicSiteDataFromDb();
         data.services.forEach((s) => {
           if (typeof s.id === 'string' && s.id) urls.add(`/services/${s.id}`);
         });
@@ -1179,7 +1202,7 @@ async function startServer() {
           if (typeof p.id === 'string' && p.id) urls.add(`/p/${p.id}`);
         });
       } catch {
-        // Return static routes if MySQL is temporarily unavailable
+        // Return static routes if SQL database is temporarily unavailable
       }
     }
 
@@ -1363,11 +1386,12 @@ async function startServer() {
           res.status(400).json({ error: 'Invalid backup snapshot payload.' });
           return;
         }
-        const result = await syncSnapshotToMysql(snapshot);
+        const target = parseTargetSqlProvider(req.query.provider);
+        const result = await syncSnapshotToDb(snapshot, target);
         res.json(result);
       } catch (error) {
         res.status(500).json({
-          error: error instanceof Error ? error.message : 'Could not mirror data to MySQL.',
+          error: error instanceof Error ? error.message : 'Could not mirror data to SQL database.',
         });
       }
     }
@@ -1378,34 +1402,42 @@ async function startServer() {
   // Safe public runtime descriptor (zero secrets)
   app.get('/api/public/runtime-config', async (_req, res) => {
     const dbProvider = getActiveDbProvider();
-    if (dbProvider === 'mysql') {
-      const status = await getMysqlStatus().catch(() => ({ connected: false }));
+    if (isSqlDbProvider(dbProvider)) {
+      const status = await getDbStatus(dbProvider).catch(() => ({ connected: false }));
       res.json({
         dbProvider,
         authProvider: 'firebase',
-        mysqlConnected: status.connected,
+        dbConnected: status.connected,
+        postgresConnected: dbProvider === 'postgres' ? status.connected : false,
+        mysqlConnected: dbProvider === 'mysql' ? status.connected : false,
       });
       return;
     }
     res.json({
       dbProvider: 'firebase',
       authProvider: 'firebase',
+      dbConnected: false,
+      postgresConnected: false,
       mysqlConnected: false,
     });
   });
 
-  // Public site-data read endpoint for MySQL mode (zero Firebase DB needed when DB_PROVIDER=mysql)
+  // Public site-data read endpoint for PostgreSQL/MySQL mode
   app.get('/api/public/site-data', async (_req, res) => {
-    if (getActiveDbProvider() !== 'mysql') {
+    const active = getActiveDbProvider();
+    if (!isSqlDbProvider(active)) {
       res.json({ provider: 'firebase', message: 'Public data served by Firebase Firestore.' });
       return;
     }
     try {
-      const data = await getPublicSiteDataFromMysql();
+      const data = await getPublicSiteDataFromDb();
       res.json(data);
     } catch (error) {
       res.status(503).json({
-        error: error instanceof Error ? error.message : 'Could not load public data from MySQL.',
+        error:
+          error instanceof Error
+            ? error.message
+            : `Could not load public data from ${active === 'postgres' ? 'PostgreSQL' : 'MySQL'}.`,
       });
     }
   });
@@ -1438,8 +1470,8 @@ async function startServer() {
         createdAt: new Date().toISOString(),
       };
 
-      if (getActiveDbProvider() === 'mysql') {
-        await upsertMysqlItem('leads', id, record);
+      if (isSqlDbProvider(getActiveDbProvider())) {
+        await upsertDbItem('leads', id, record);
       }
 
       const webhookUrl = (process.env.CRM_WEBHOOK_URL || '').trim();
@@ -1476,8 +1508,8 @@ async function startServer() {
         createdAt: new Date().toISOString(),
       };
 
-      if (getActiveDbProvider() === 'mysql') {
-        await upsertMysqlItem('subscribers', id, record);
+      if (isSqlDbProvider(getActiveDbProvider())) {
+        await upsertDbItem('subscribers', id, record);
       }
 
       res.status(201).json({ ok: true, id, provider: getActiveDbProvider() });
@@ -1490,7 +1522,7 @@ async function startServer() {
 
   // Production diagnostics (never returns secrets or passwords)
   app.get('/api/admin/diagnostics', verifyAdminMiddleware, async (_req: AuthenticatedRequest, res) => {
-    const dbStatus = await getMysqlStatus();
+    const dbStatus = await getDbStatus();
     let uploadsDirReady = false;
     let fileCount = 0;
     let totalBytes = 0;
@@ -1542,7 +1574,10 @@ async function startServer() {
         const aiCfg = await loadAiConfig(_req.adminUser!.idToken).catch(() => null);
         const creds = aiCfg ? resolveProviderCredentials(aiCfg) : null;
         return {
-          storage: getActiveDbProvider() === 'mysql' ? 'mysql' : 'firestore',
+          storage: (() => {
+            const p = getActiveDbProvider();
+            return isSqlDbProvider(p) ? p : 'firestore';
+          })(),
           geminiConfigured: Boolean(creds?.geminiKey || (process.env.GEMINI_API_KEY || '').trim()),
           groqConfigured: Boolean(creds?.groqKey || (process.env.GROQ_API_KEY || '').trim()),
           openrouterConfigured: Boolean(
@@ -1579,9 +1614,10 @@ async function startServer() {
     res.status(result.ok ? 200 : 502).json(result);
   });
 
-  app.get('/api/admin/db/status', verifyAdminMiddleware, async (_req: AuthenticatedRequest, res) => {
+  app.get('/api/admin/db/status', verifyAdminMiddleware, async (req: AuthenticatedRequest, res) => {
     try {
-      const status = await getMysqlStatus();
+      const target = parseTargetSqlProvider(req.query.provider);
+      const status = await getDbStatus(target);
       res.json(status);
     } catch (error) {
       res.status(500).json({
@@ -1590,9 +1626,10 @@ async function startServer() {
     }
   });
 
-  app.get('/api/admin/db/tables', verifyAdminMiddleware, async (_req: AuthenticatedRequest, res) => {
+  app.get('/api/admin/db/tables', verifyAdminMiddleware, async (req: AuthenticatedRequest, res) => {
     try {
-      const counts = await getMysqlTableCounts();
+      const target = parseTargetSqlProvider(req.query.provider);
+      const counts = await getDbTableCounts(target);
       res.json({ counts });
     } catch (error) {
       res.status(500).json({
@@ -1601,44 +1638,61 @@ async function startServer() {
     }
   });
 
-  app.post('/api/admin/db/init-schema', verifyAdminMiddleware, async (_req: AuthenticatedRequest, res) => {
+  app.post('/api/admin/db/init-schema', verifyAdminMiddleware, async (req: AuthenticatedRequest, res) => {
     try {
-      const result = await initMysqlSchema();
+      const target = parseTargetSqlProvider(req.query.provider);
+      const result = await initDbSchema(target);
       res.json(result);
     } catch (error) {
       res.status(500).json({
-        error: error instanceof Error ? error.message : 'Could not initialize MySQL schema.',
+        error: error instanceof Error ? error.message : 'Could not initialize SQL schema.',
       });
     }
   });
 
-  // Full admin MySQL bootstrap (returns all 19 tables, strictly excluding settings.aiConfig secrets)
+  // Full admin SQL bootstrap (returns all 19 tables, strictly excluding settings.aiConfig secrets)
   app.get('/api/admin/bootstrap', verifyAdminMiddleware, async (_req: AuthenticatedRequest, res) => {
     const provider = getActiveDbProvider();
-    if (provider !== 'mysql') {
-      res.json({ provider: 'firebase', mysqlConnected: false, data: null });
+    if (!isSqlDbProvider(provider)) {
+      res.json({
+        provider: 'firebase',
+        dbConnected: false,
+        postgresConnected: false,
+        mysqlConnected: false,
+        data: null,
+      });
       return;
     }
     try {
-      const status = await getMysqlStatus();
+      const status = await getDbStatus(provider);
       if (!status.connected) {
         res.status(503).json({
-          provider: 'mysql',
+          provider,
+          dbConnected: false,
+          postgresConnected: false,
           mysqlConnected: false,
-          error: status.error || 'cPanel MySQL is not reachable.',
+          error:
+            status.error ||
+            `cPanel ${provider === 'postgres' ? 'PostgreSQL' : 'MySQL'} is not reachable.`,
         });
         return;
       }
-      const data = await getAllAdminSiteDataFromMysql();
-      res.json({ provider: 'mysql', mysqlConnected: true, data });
+      const data = await getAllAdminSiteDataFromDb();
+      res.json({
+        provider,
+        dbConnected: true,
+        postgresConnected: provider === 'postgres',
+        mysqlConnected: provider === 'mysql',
+        data,
+      });
     } catch (error) {
       res.status(500).json({
-        error: error instanceof Error ? error.message : 'Could not load MySQL admin data.',
+        error: error instanceof Error ? error.message : 'Could not load SQL admin data.',
       });
     }
   });
 
-  // Full parameterized admin MySQL CRUD API (allowlisted tables only; protects settings/aiConfig secrets)
+  // Full parameterized admin SQL CRUD API (allowlisted tables only; protects settings/aiConfig secrets)
   app.get('/api/admin/data/:collection', verifyAdminMiddleware, async (req: AuthenticatedRequest, res) => {
     const table = resolveAllowedTable(String(req.params.collection || ''));
     if (!table) {
@@ -1646,7 +1700,7 @@ async function startServer() {
       return;
     }
     try {
-      const items = await listMysqlCollection(table, 250);
+      const items = await listDbCollection(table, 250);
       const safeItems =
         table === 'settings'
           ? items.filter((row) => String(row.id || '') !== 'aiConfig')
@@ -1679,7 +1733,7 @@ async function startServer() {
       return;
     }
     try {
-      await upsertMysqlItem(table, id, payload);
+      await upsertDbItem(table, id, payload);
       res.json({ ok: true, table, id });
     } catch (error) {
       res.status(500).json({
@@ -1700,7 +1754,7 @@ async function startServer() {
       return;
     }
     try {
-      const deleted = await deleteMysqlItem(table, id);
+      const deleted = await deleteDbItem(table, id);
       res.json({ ok: true, deleted, table, id });
     } catch (error) {
       res.status(500).json({
@@ -1721,7 +1775,7 @@ async function startServer() {
       aiRole: req.adminUser!.aiRole,
       aiPermissions: req.adminUser!.aiPermissions,
       dbProvider,
-      aiConfigStorage: dbProvider === 'mysql' ? 'mysql' : 'firestore',
+      aiConfigStorage: isSqlDbProvider(dbProvider) ? dbProvider : 'firestore',
     });
   });
 
@@ -1733,7 +1787,7 @@ async function startServer() {
       aiRole: req.adminUser!.aiRole,
       aiPermissions: req.adminUser!.aiPermissions,
       dbProvider,
-      aiConfigStorage: dbProvider === 'mysql' ? 'mysql' : 'firestore',
+      aiConfigStorage: isSqlDbProvider(dbProvider) ? dbProvider : 'firestore',
     });
   });
 
@@ -1992,8 +2046,8 @@ async function startServer() {
           : {};
       const dbProvider = getActiveDbProvider();
       let liveTableCounts: Record<string, number> | undefined;
-      if (dbProvider === 'mysql') {
-        liveTableCounts = await getMysqlTableCounts().catch(() => undefined);
+      if (isSqlDbProvider(dbProvider)) {
+        liveTableCounts = await getDbTableCounts(dbProvider).catch(() => undefined);
       }
       const siteContextJson = JSON.stringify(contextObj).slice(0, 28000);
       const systemInstruction = buildAdminAgentSystemPrompt(

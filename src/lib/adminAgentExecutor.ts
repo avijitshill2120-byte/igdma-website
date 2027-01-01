@@ -228,6 +228,8 @@ export function buildCompactSiteContext(cms: CmsHandle) {
   return {
     database: {
       activeProvider: cms.dbProvider,
+      dbConnected: cms.dbConnected,
+      postgresConnected: cms.postgresConnected,
       mysqlConnected: cms.mysqlConnected,
       notFoundLogsCount: cms.notFoundLogs.length,
       subscribersCount: cms.subscribers.length,
@@ -1400,10 +1402,11 @@ export async function executeAgentAction(
 
       case 'save_client':
       case 'save_deal': {
-        if (cms.dbProvider !== 'mysql') {
+        if (cms.dbProvider !== 'mysql' && cms.dbProvider !== 'postgres') {
           return {
             status: 'failed',
-            message: 'Clients & deals tables require cPanel MySQL mode (DB_PROVIDER=mysql).',
+            message:
+              'Clients & deals tables require cPanel SQL mode (DB_PROVIDER=postgres or DB_PROVIDER=mysql).',
             undoSnapshot: { kind: 'none' },
           };
         }
@@ -1415,9 +1418,10 @@ export async function executeAgentAction(
           id: safeId,
           updatedAt: new Date().toISOString(),
         });
+        const label = cms.dbProvider === 'postgres' ? 'cPanel PostgreSQL' : 'cPanel MySQL';
         return {
           status: 'applied',
-          message: `Saved ${collection === 'clients' ? 'CRM client' : 'CRM deal'} "${safeId}" to cPanel MySQL`,
+          message: `Saved ${collection === 'clients' ? 'CRM client' : 'CRM deal'} "${safeId}" to ${label}`,
           targetTab: 'leads',
           entityId: safeId,
           undoSnapshot: { kind: 'none' },
@@ -1426,10 +1430,11 @@ export async function executeAgentAction(
 
       case 'delete_client':
       case 'delete_deal': {
-        if (cms.dbProvider !== 'mysql') {
+        if (cms.dbProvider !== 'mysql' && cms.dbProvider !== 'postgres') {
           return {
             status: 'failed',
-            message: 'Clients & deals tables require cPanel MySQL mode (DB_PROVIDER=mysql).',
+            message:
+              'Clients & deals tables require cPanel SQL mode (DB_PROVIDER=postgres or DB_PROVIDER=mysql).',
             undoSnapshot: { kind: 'none' },
           };
         }
@@ -1439,9 +1444,10 @@ export async function executeAgentAction(
           return { status: 'failed', message: 'Missing record ID.', undoSnapshot: { kind: 'none' } };
         }
         await deleteMysqlCollectionRow(collection, safeId);
+        const label = cms.dbProvider === 'postgres' ? 'cPanel PostgreSQL' : 'cPanel MySQL';
         return {
           status: 'applied',
-          message: `Deleted ${collection === 'clients' ? 'CRM client' : 'CRM deal'} "${safeId}" from cPanel MySQL`,
+          message: `Deleted ${collection === 'clients' ? 'CRM client' : 'CRM deal'} "${safeId}" from ${label}`,
           targetTab: 'leads',
           undoSnapshot: { kind: 'none' },
         };

@@ -52,12 +52,13 @@ const TABLE_LABELS: Array<{ table: string; label: string }> = [
 ];
 
 const DB_ENV_TEMPLATE = [
-  'DB_PROVIDER=mysql',
+  'DB_PROVIDER=postgres',
   'DB_HOST=localhost',
-  'DB_PORT=3306',
-  'DB_NAME=your_cpanel_db_name',
-  'DB_USER=your_cpanel_db_user',
-  'DB_PASS=your_cpanel_db_password',
+  'DB_PORT=5432',
+  'DB_NAME=your_cpanel_pg_db_name',
+  'DB_USER=your_cpanel_pg_user',
+  'DB_PASS=your_cpanel_pg_password',
+  'DB_SSL=false',
 ].join('\n');
 
 const SMTP_ENV_TEMPLATE = [
@@ -239,7 +240,7 @@ export function AdminConnectionsHub({ onNotify }: AdminConnectionsHubProps) {
               Production health &amp; connections hub
             </h2>
             <p className="text-[13px] text-[#5F6368] mt-1 max-w-2xl leading-relaxed">
-              Live status for your cPanel server, MySQL database, local image storage, email alerts,
+              Live status for your cPanel server, PostgreSQL/MySQL database, local image storage, email alerts,
               CRM webhook, and Firebase Authentication. All secrets stay server-side in cPanel{' '}
               <code className="font-mono text-[#202124]">.env</code>.
             </p>
@@ -280,11 +281,15 @@ export function AdminConnectionsHub({ onNotify }: AdminConnectionsHubProps) {
               <StatusBadge
                 ok={diagnostics.db.activeProvider === 'firebase' || diagnostics.db.connected}
                 label={
-                  diagnostics.db.activeProvider === 'mysql'
+                  diagnostics.db.activeProvider === 'postgres'
                     ? diagnostics.db.connected
-                      ? 'MySQL live'
-                      : 'MySQL unreachable'
-                    : 'Firebase fallback live'
+                      ? 'PostgreSQL live'
+                      : 'PostgreSQL unreachable'
+                    : diagnostics.db.activeProvider === 'mysql'
+                      ? diagnostics.db.connected
+                        ? 'MySQL live'
+                        : 'MySQL unreachable'
+                      : 'Firebase fallback live'
                 }
               />
             </div>
@@ -322,7 +327,8 @@ export function AdminConnectionsHub({ onNotify }: AdminConnectionsHubProps) {
           <div className="flex items-center gap-2">
             <Database className="w-4 h-4 text-[#1A73E8]" />
             <h3 className="text-[15px] font-semibold text-[#202124]">
-              cPanel MySQL database &amp; table browser
+              cPanel SQL database &amp; table browser
+              {diagnostics?.db.engine ? ` (${diagnostics.db.engine})` : ''}
             </h3>
           </div>
           {diagnostics && (
@@ -341,6 +347,7 @@ export function AdminConnectionsHub({ onNotify }: AdminConnectionsHubProps) {
 
         <p className="text-[13px] text-[#5F6368] leading-relaxed">
           All 19 CMS and CRM tables are served through authenticated API routes when{' '}
+          <code className="font-mono text-[#202124]">DB_PROVIDER=postgres</code> or{' '}
           <code className="font-mono text-[#202124]">DB_PROVIDER=mysql</code> is set on cPanel.
           Firebase remains available as your authentication provider and safe fallback.
         </p>
@@ -472,8 +479,10 @@ export function AdminConnectionsHub({ onNotify }: AdminConnectionsHubProps) {
           <div className="rounded-lg border border-[#E8EAED] bg-[#F8F9FA] p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-[12px]">
             <div className="space-y-1 text-[#5F6368]">
               <div className="font-medium text-[#202124]">
-                To enable cPanel MySQL as your primary database, add these lines in cPanel{' '}
-                <code className="font-mono">.env</code> and restart Node:
+                To enable cPanel PostgreSQL as your primary database, add these lines in cPanel{' '}
+                <code className="font-mono">.env</code> and restart Node (or set{' '}
+                <code className="font-mono">DB_PROVIDER=mysql</code> with port{' '}
+                <code className="font-mono">3306</code> for MySQL):
               </div>
               <pre className="font-mono text-[11.5px] text-[#3C4043] whitespace-pre-wrap">
                 {DB_ENV_TEMPLATE}
@@ -481,7 +490,7 @@ export function AdminConnectionsHub({ onNotify }: AdminConnectionsHubProps) {
             </div>
             <button
               type="button"
-              onClick={() => copyEnv(DB_ENV_TEMPLATE, 'MySQL')}
+              onClick={() => copyEnv(DB_ENV_TEMPLATE, 'PostgreSQL')}
               className="inline-flex items-center gap-1.5 h-8 px-3.5 rounded-full border border-[#DADCE0] bg-white text-[12px] font-medium text-[#1A73E8] hover:bg-[#E8F0FE]/60 shrink-0 cursor-pointer"
             >
               <Copy className="w-3.5 h-3.5" />
