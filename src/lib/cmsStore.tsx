@@ -638,11 +638,11 @@ export const DEFAULT_INTEGRATIONS: IntegrationsConfig = {
   announcementCtaLabel: 'Request Audit',
   announcementCtaPath: '/contact',
   headerCtaLabel: 'Client Portal',
-  headerCtaPath: '/client-portal',
+  headerCtaPath: 'https://crm.igdma.com',
   footerNewsletterHeading: 'Monthly Search & Growth Briefing',
   maintenanceNoticeEnabled: false,
   maintenanceNoticeText: '',
-  crmAppUrl: 'https://igdma-agency-crm.ai.studio/',
+  crmAppUrl: 'https://crm.igdma.com',
   customHeadMeta: [],
 };
 
@@ -1306,12 +1306,12 @@ function cleanIntegrationsPayload(config: IntegrationsConfig) {
     announcementCtaLabel: utf8Slice((config.announcementCtaLabel || '').trim(), 40),
     announcementCtaPath: utf8Slice((config.announcementCtaPath || '').trim(), 256),
     headerCtaLabel: utf8Slice((config.headerCtaLabel || 'Client Portal').trim(), 40),
-    headerCtaPath: utf8Slice((config.headerCtaPath || '/client-portal').trim(), 256),
+    headerCtaPath: utf8Slice((config.headerCtaPath || 'https://crm.igdma.com').trim(), 256),
     footerNewsletterHeading:
       utf8Slice((config.footerNewsletterHeading || 'Monthly Search & Growth Briefing').trim(), 120),
     maintenanceNoticeEnabled: Boolean(config.maintenanceNoticeEnabled),
     maintenanceNoticeText: utf8Slice((config.maintenanceNoticeText || '').trim(), 240),
-    crmAppUrl: utf8Slice((config.crmAppUrl || '').trim(), 512),
+    crmAppUrl: utf8Slice((config.crmAppUrl || 'https://crm.igdma.com').trim(), 512),
     customHeadMeta: (config.customHeadMeta || [])
       .filter((m) => m.name.trim() && m.content.trim())
       .slice(0, 10)

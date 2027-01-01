@@ -188,6 +188,9 @@ export function normalizeCrmBaseUrl(raw?: string | null): string {
     if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') {
       return DEFAULT_CRM_PORTAL_URL;
     }
+    if (parsed.hostname.toLowerCase() === 'igdma-agency-crm.ai.studio') {
+      return DEFAULT_CRM_PORTAL_URL;
+    }
     return parsed.origin;
   } catch {
     return DEFAULT_CRM_PORTAL_URL;
@@ -279,7 +282,7 @@ export function buildCrmSyncPrompt(params: {
     `3. Match Services Catalog 1-to-1 with igdma.com (update STARTER_SERVICES / crm_services):`,
     canonicalJson,
     ``,
-    `4. Support seamless Client Portal handoff from igdma.com/login and igdma.com/client-portal:`,
+    `4. Support seamless Client Portal handoff from igdma.com and igdma.com/services/:slug:`,
     `- Read hash query params on boot via getHashQueryParam('service'), getHashQueryParam('email'), getHashQueryParam('auth'), and getHashQueryParam('from').`,
     `- When 'service' matches a crm_services ID, save it to sessionStorage under PENDING_SERVICE_STORAGE_KEY ('igdma_pending_service_id') and open the order/kickoff flow right after login.`,
     `- When 'email' is present, prefill the sign-in / sign-up email input safely (never accept passwords or tokens via URL).`,

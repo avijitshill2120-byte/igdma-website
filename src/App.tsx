@@ -23,7 +23,6 @@ import { ContactPage } from './pages/ContactPage';
 import { BlueprintPage } from './pages/BlueprintPage';
 import { CustomLandingPage } from './pages/CustomLandingPage';
 import { AdminPage } from './pages/AdminPage';
-import { ClientPortalPage } from './pages/ClientPortalPage';
 import { RouteMatch, useAppRoute } from './lib/router';
 import { CmsProvider, useCms } from './lib/cmsStore';
 import { ServiceCategory } from './data/agencyData';
@@ -218,9 +217,6 @@ function AppContent({
             selectedBudget={selectedBudget}
             onBudgetChange={setSelectedBudget}
           />
-        )}
-        {route.page === 'client-portal' && (
-          <ClientPortalPage mode={route.mode} onNavigate={navigate} />
         )}
         {route.page === 'blueprint' && <BlueprintPage onNavigate={navigate} />}
         {route.page === 'custom-page' && (

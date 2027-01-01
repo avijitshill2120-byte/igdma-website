@@ -34,7 +34,6 @@ export type RouteMatch =
   | { page: 'about' }
   | { page: 'careers' }
   | { page: 'contact'; action?: ContactRouteAction }
-  | { page: 'client-portal'; mode?: 'signin' | 'signup' | 'portal' }
   | { page: 'blueprint' }
   | { page: 'custom-page'; id: string }
   | { page: 'admin'; subPath: string };
@@ -193,16 +192,6 @@ export function parseRoute(pathname: string): RouteMatch {
   if (clean === '/contact/audit') return { page: 'contact', action: 'audit' };
   if (clean === '/contact/consultation') return { page: 'contact', action: 'consultation' };
 
-  if (clean === '/client-portal' || clean === '/portal') {
-    return { page: 'client-portal', mode: 'portal' };
-  }
-  if (clean === '/login' || clean === '/signin') {
-    return { page: 'client-portal', mode: 'signin' };
-  }
-  if (clean === '/signup' || clean === '/register') {
-    return { page: 'client-portal', mode: 'signup' };
-  }
-
   if (clean === '/blueprint') return { page: 'blueprint' };
   if (clean === '/admin' || clean.startsWith('/admin/')) {
     return {
@@ -221,7 +210,19 @@ export function parseRoute(pathname: string): RouteMatch {
 }
 
 export function navigateTo(path: string) {
-  const normalized = path.startsWith('/') ? path : `/${path}`;
+  const trimmed = path.trim();
+  if (/^https?:\/\//i.test(trimmed)) {
+    try {
+      const parsed = new URL(trimmed);
+      if (parsed.protocol === 'https:' || parsed.protocol === 'http:') {
+        window.location.assign(parsed.toString());
+      }
+    } catch {
+      // Ignore malformed URLs
+    }
+    return;
+  }
+  const normalized = trimmed.startsWith('/') ? trimmed : `/${trimmed}`;
   const [rawPath, rawQuery] = normalized.split('?');
   const cleanPath = rawPath.replace(/\/+$/, '') || '/';
   const targetUrl = rawQuery ? `${cleanPath}?${rawQuery}` : cleanPath;

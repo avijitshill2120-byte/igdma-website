@@ -103,13 +103,7 @@ export function SeoHeadManager({ path, route, onNavigate }: SeoHeadManagerProps)
       path.startsWith('/results/') ||
       path.startsWith('/case-studies/') ||
       path.startsWith('/tools/') ||
-      path.startsWith('/contact/') ||
-      path === '/client-portal' ||
-      path === '/login' ||
-      path === '/signin' ||
-      path === '/signup' ||
-      path === '/register' ||
-      path === '/portal'
+      path.startsWith('/contact/')
     ) {
       return;
     }

@@ -1,6 +1,7 @@
 import { FormEvent, useState } from 'react';
 import { ServiceCategory } from '../data/agencyData';
 import { useCms } from '../lib/cmsStore';
+import { normalizeCrmBaseUrl } from '../lib/crmBridge';
 
 interface FooterProps {
   currentPath?: string;
@@ -241,13 +242,12 @@ export function Footer({ currentPath = '/', onNavigate, onSelectCategory }: Foot
           </p>
           <div className="flex flex-wrap items-center gap-4">
             <span>{settings.domain} · Gazipur, Bangladesh</span>
-            <button
-              type="button"
-              onClick={() => onNavigate('/client-portal')}
-              className="text-[#1A73E8] font-medium hover:underline cursor-pointer"
+            <a
+              href={normalizeCrmBaseUrl(integrations.crmAppUrl)}
+              className="text-[#1A73E8] font-medium hover:underline"
             >
               Client Portal
-            </button>
+            </a>
             <button
               type="button"
               onClick={() => onNavigate('/admin')}

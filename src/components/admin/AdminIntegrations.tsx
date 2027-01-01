@@ -294,7 +294,7 @@ export function AdminIntegrations({ onNotify }: AdminIntegrationsProps) {
               type="text"
               value={form.headerCtaPath}
               onChange={(e) => setForm({ ...form, headerCtaPath: e.target.value })}
-              placeholder="/client-portal"
+              placeholder="https://crm.igdma.com"
               className="w-full h-10 px-3 rounded-lg border border-[#DADCE0] font-mono text-[13px]"
             />
           </div>

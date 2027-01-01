@@ -69,28 +69,17 @@ export function ServiceDetailPage({
                   Include in Free Audit
                   <ArrowRight className="w-4 h-4" />
                 </button>
-                {user ? (
-                  <a
-                    href={buildCrmPortalUrl(integrations.crmAppUrl, {
-                      tab: 'services',
-                      websiteServiceSlug: service.id,
-                      email: user.email,
-                    })}
-                    className="inline-flex items-center justify-center gap-2 h-12 px-6 rounded-full border border-[#DADCE0] bg-white text-[#202124] text-[14.5px] font-medium hover:bg-[#F8F9FA] hover:border-[#1A73E8]/60 transition-colors whitespace-nowrap"
-                  >
-                    Order in Client Portal
-                    <ExternalLink className="w-4 h-4 text-[#1A73E8]" />
-                  </a>
-                ) : (
-                  <button
-                    type="button"
-                    onClick={() => onNavigate(`/client-portal?service=${encodeURIComponent(service.id)}`)}
-                    className="inline-flex items-center justify-center gap-2 h-12 px-6 rounded-full border border-[#DADCE0] bg-white text-[#202124] text-[14.5px] font-medium hover:bg-[#F8F9FA] hover:border-[#1A73E8]/60 transition-colors cursor-pointer whitespace-nowrap"
-                  >
-                    Start in Client Portal
-                    <ArrowUpRight className="w-4 h-4 text-[#1A73E8]" />
-                  </button>
-                )}
+                <a
+                  href={buildCrmPortalUrl(integrations.crmAppUrl, {
+                    tab: 'services',
+                    websiteServiceSlug: service.id,
+                    email: user?.email,
+                  })}
+                  className="inline-flex items-center justify-center gap-2 h-12 px-6 rounded-full border border-[#DADCE0] bg-white text-[#202124] text-[14.5px] font-medium hover:bg-[#F8F9FA] hover:border-[#1A73E8]/60 transition-colors whitespace-nowrap"
+                >
+                  {user ? 'Order in Client Portal' : 'Start in Client Portal'}
+                  <ExternalLink className="w-4 h-4 text-[#1A73E8]" />
+                </a>
               </div>
               <p className="mt-3 text-[13.5px] font-medium text-[#1E8E3E]">
                 {service.typicalOutcome} · Portal rate from ${crmMeta.defaultRateUsd}

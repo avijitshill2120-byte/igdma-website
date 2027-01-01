@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { ArrowRight, ArrowUpRight, Award, ChevronDown, Menu, X } from 'lucide-react';
 import { ServiceCategory } from '../data/agencyData';
 import { useCms } from '../lib/cmsStore';
+import { normalizeCrmBaseUrl } from '../lib/crmBridge';
 import { CAREER_ROLES, SOLUTIONS_MODELS } from '../data/npAgencyData';
 
 interface NavbarProps {
@@ -85,15 +86,24 @@ export function Navbar({ currentPath, onNavigate, onSelectCategory }: NavbarProp
   const [bannerDismissed, setBannerDismissed] = useState(false);
   const headerRef = useRef<HTMLElement>(null);
 
+  const crmPortalUrl = normalizeCrmBaseUrl(integrations.crmAppUrl);
   const rawCtaLabel = integrations.headerCtaLabel.trim();
   const rawCtaPath = integrations.headerCtaPath.trim();
-  const isLegacyAuditCta =
+  const isLegacyPortalOrAuditCta =
     !rawCtaLabel ||
     rawCtaLabel.toLowerCase().includes('audit') ||
+    rawCtaPath === '' ||
     rawCtaPath === '/contact' ||
-    rawCtaPath === '/contact/audit';
-  const ctaLabel = isLegacyAuditCta ? 'Client Portal' : rawCtaLabel;
-  const ctaPath = isLegacyAuditCta ? '/client-portal' : rawCtaPath || '/client-portal';
+    rawCtaPath === '/contact/audit' ||
+    rawCtaPath === '/client-portal' ||
+    rawCtaPath === '/portal' ||
+    rawCtaPath === '/login' ||
+    rawCtaPath === '/signin' ||
+    rawCtaPath === '/signup' ||
+    rawCtaPath === '/register';
+  const ctaLabel = isLegacyPortalOrAuditCta ? 'Client Portal' : rawCtaLabel;
+  const ctaPath = isLegacyPortalOrAuditCta ? crmPortalUrl : rawCtaPath;
+  const isExternalCta = /^https?:\/\//i.test(ctaPath);
 
   const isActive = (linkPath: string) => {
     if (linkPath === '/') return currentPath === '/';
@@ -432,16 +442,29 @@ export function Navbar({ currentPath, onNavigate, onSelectCategory }: NavbarProp
         </nav>
 
         <div className="flex items-center gap-3 shrink-0">
-          <button
-            type="button"
-            onClick={() => {
-              void recordPageEvent(currentPath, 'cta_click');
-              go(ctaPath);
-            }}
-            className="hidden sm:inline-flex items-center justify-center h-10 px-5 rounded-full bg-[#1A73E8] text-white text-[14px] font-medium hover:bg-[#1765CC] active:scale-[0.98] transition-all duration-150 whitespace-nowrap shrink-0 cursor-pointer"
-          >
-            {ctaLabel}
-          </button>
+          {isExternalCta ? (
+            <a
+              href={ctaPath}
+              onClick={() => {
+                void recordPageEvent(currentPath, 'cta_click');
+              }}
+              className="hidden sm:inline-flex items-center justify-center gap-1.5 h-10 px-5 rounded-full bg-[#1A73E8] text-white text-[14px] font-medium hover:bg-[#1765CC] active:scale-[0.98] transition-all duration-150 whitespace-nowrap shrink-0"
+            >
+              {ctaLabel}
+              <ArrowUpRight className="w-3.5 h-3.5" />
+            </a>
+          ) : (
+            <button
+              type="button"
+              onClick={() => {
+                void recordPageEvent(currentPath, 'cta_click');
+                go(ctaPath);
+              }}
+              className="hidden sm:inline-flex items-center justify-center h-10 px-5 rounded-full bg-[#1A73E8] text-white text-[14px] font-medium hover:bg-[#1765CC] active:scale-[0.98] transition-all duration-150 whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              {ctaLabel}
+            </button>
+          )}
 
           <button
             type="button"
@@ -548,14 +571,13 @@ export function Navbar({ currentPath, onNavigate, onSelectCategory }: NavbarProp
                 Explore all {activeServices.length} active services + 4 specialized channels
                 <ArrowRight className="w-4 h-4" />
               </button>
-              <button
-                type="button"
-                onClick={() => go('/client-portal')}
-                className="inline-flex items-center gap-1.5 text-[13px] font-medium text-[#1A73E8] hover:text-[#174EA6] cursor-pointer"
+              <a
+                href={crmPortalUrl}
+                className="inline-flex items-center gap-1.5 text-[13px] font-medium text-[#1A73E8] hover:text-[#174EA6]"
               >
                 Go to Client Portal
-                <ArrowRight className="w-4 h-4" />
-              </button>
+                <ArrowUpRight className="w-4 h-4" />
+              </a>
             </div>
           </div>
         </div>
@@ -666,16 +688,30 @@ export function Navbar({ currentPath, onNavigate, onSelectCategory }: NavbarProp
           ))}
 
           <div className="pt-3 border-t border-[#E8EAED]">
-            <button
-              type="button"
-              onClick={() => {
-                void recordPageEvent(currentPath, 'cta_click');
-                go(ctaPath);
-              }}
-              className="w-full h-11 rounded-full bg-[#1A73E8] text-white text-[14px] font-medium hover:bg-[#1765CC] cursor-pointer"
-            >
-              {ctaLabel}
-            </button>
+            {isExternalCta ? (
+              <a
+                href={ctaPath}
+                onClick={() => {
+                  void recordPageEvent(currentPath, 'cta_click');
+                  setMobileOpen(false);
+                }}
+                className="w-full h-11 rounded-full bg-[#1A73E8] text-white text-[14px] font-medium hover:bg-[#1765CC] inline-flex items-center justify-center gap-1.5"
+              >
+                {ctaLabel}
+                <ArrowUpRight className="w-4 h-4" />
+              </a>
+            ) : (
+              <button
+                type="button"
+                onClick={() => {
+                  void recordPageEvent(currentPath, 'cta_click');
+                  go(ctaPath);
+                }}
+                className="w-full h-11 rounded-full bg-[#1A73E8] text-white text-[14px] font-medium hover:bg-[#1765CC] cursor-pointer"
+              >
+                {ctaLabel}
+              </button>
+            )}
           </div>
         </div>
       )}
