@@ -56,26 +56,31 @@ jobs:
           set -e
           source /home/igdmacom/nodevenv/repositories/igdma-website/24/bin/activate
           cd /home/igdmacom/repositories/igdma-website
+          previous_revision=$(git rev-parse HEAD)
           git pull --ff-only origin main
-          install_log=$(mktemp)
-          trap 'rm -f "$install_log"' EXIT
-          attempt=1
-          while true; do
-            if npm install --no-package-lock --legacy-peer-deps >"$install_log" 2>&1; then
+          if git diff --quiet "$previous_revision" HEAD -- package.json && [ -d node_modules ]; then
+            echo "package.json unchanged; skipping server-side npm install"
+          else
+            install_log=$(mktemp)
+            trap 'rm -f "$install_log"' EXIT
+            attempt=1
+            while true; do
+              if npm install --no-package-lock --legacy-peer-deps >"$install_log" 2>&1; then
+                cat "$install_log"
+                break
+              else
+                install_status=$?
+              fi
               cat "$install_log"
-              break
-            else
-              install_status=$?
-            fi
-            cat "$install_log"
-            if ! grep -Fq 'application is locked by another operation' "$install_log" || [ "$attempt" -ge 6 ]; then
-              exit "$install_status"
-            fi
-            delay=$((attempt * 10))
-            echo "cPanel application is locked; retrying in ${delay}s (attempt $((attempt + 1))/6)"
-            sleep "$delay"
-            attempt=$((attempt + 1))
-          done
+              if ! grep -Fq 'application is locked by another operation' "$install_log" || [ "$attempt" -ge 6 ]; then
+                exit "$install_status"
+              fi
+              delay=$((attempt * 10))
+              echo "cPanel application is locked; retrying in ${delay}s (attempt $((attempt + 1))/6)"
+              sleep "$delay"
+              attempt=$((attempt + 1))
+            done
+          fi
           mkdir -p dist tmp uploads
           REMOTE
 
