@@ -10,7 +10,7 @@ permissions:
 
 concurrency:
   group: cpanel-production
-  cancel-in-progress: true
+  cancel-in-progress: false
 
 jobs:
   deploy:
@@ -57,7 +57,25 @@ jobs:
           source /home/igdmacom/nodevenv/repositories/igdma-website/24/bin/activate
           cd /home/igdmacom/repositories/igdma-website
           git pull --ff-only origin main
-          npm install --no-package-lock --legacy-peer-deps
+          install_log=$(mktemp)
+          trap 'rm -f "$install_log"' EXIT
+          attempt=1
+          while true; do
+            if npm install --no-package-lock --legacy-peer-deps >"$install_log" 2>&1; then
+              cat "$install_log"
+              break
+            else
+              install_status=$?
+            fi
+            cat "$install_log"
+            if ! grep -Fq 'application is locked by another operation' "$install_log" || [ "$attempt" -ge 6 ]; then
+              exit "$install_status"
+            fi
+            delay=$((attempt * 10))
+            echo "cPanel application is locked; retrying in ${delay}s (attempt $((attempt + 1))/6)"
+            sleep "$delay"
+            attempt=$((attempt + 1))
+          done
           mkdir -p dist tmp uploads
           REMOTE
 
