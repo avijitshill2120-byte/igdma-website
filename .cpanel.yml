@@ -1,4 +1,4 @@
 ---
 deployment:
   tasks:
-    - /bin/bash -lc 'set -e && source /home/igdmacom/nodevenv/repositories/igdma-website/24/bin/activate && cd /home/igdmacom/repositories/igdma-website && npm install --no-package-lock --legacy-peer-deps && npm run build && mkdir -p dist tmp uploads && touch tmp/restart.txt'
+    - /bin/bash -lc 'set -e && mkdir -p /home/igdmacom/repositories/igdma-website/dist /home/igdmacom/repositories/igdma-website/tmp /home/igdmacom/repositories/igdma-website/uploads && touch /home/igdmacom/repositories/igdma-website/tmp/restart.txt'
